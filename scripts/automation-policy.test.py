@@ -29,6 +29,9 @@ CANONICAL_BOOTSTRAP = """{
   "labels": ["dependencies", "renovate"],
   "minimumReleaseAge": "7 days",
   "vulnerabilityAlerts": { "enabled": false },
+  "lockFileMaintenance": {
+    "enabled": false
+  },
   "packageRules": [
     {
       "matchManagers": ["npm"],
@@ -55,15 +58,24 @@ CANONICAL_BOOTSTRAP = """{
       ],
       "automerge": false,
       "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Security-only tier (PAT-448): no routine version updates. Dependabot security updates own vulnerability fixes, so Renovate opens no PRs here.",
+      "matchPackageNames": ["*"],
+      "enabled": false
     }
   ]
 }
 """
 
 CANONICAL_DEPENDABOT = """version: 2
+# Security-only tier (PAT-448): open-pull-requests-limit 0 turns off
+# version updates. Dependabot security updates stay on in repository
+# settings and are not limited by this setting.
 updates:
-  # Renovate owns routine npm and GitHub Actions updates; Dependabot keeps
-  # pip proposals (human-merged) and repository security updates.
+  # Routine updates are off for every ecosystem. Renovate keeps npm and
+  # GitHub Actions disabled, and this pip entry opens no version-update PRs.
+  # Dependabot security updates still cover every ecosystem.
   - package-ecosystem: 'pip'
     directory: '/'
     cooldown: { default-days: 7 }
@@ -72,7 +84,7 @@ updates:
       day: 'monday'
       time: '06:00'
       timezone: 'America/New_York'
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 0
     commit-message:
       prefix: 'deps'
       include: 'scope'
@@ -100,9 +112,21 @@ EXPECTED_KEYS = [
     "labels",
     "minimumReleaseAge",
     "vulnerabilityAlerts",
+    "lockFileMaintenance",
     "packageRules",
 ]
 EXPECTED_MANAGERS = ["npm", "github-actions"]
+# Security-only maintenance tier (PAT-448): a final rule disables every
+# package, so Renovate opens no routine PRs. Dependabot owns security PRs.
+SECURITY_ONLY_RULE = {
+    "description": (
+        "Security-only tier (PAT-448): no routine version updates. Dependabot"
+        " security updates own vulnerability fixes, so Renovate opens no PRs"
+        " here."
+    ),
+    "matchPackageNames": ["*"],
+    "enabled": False,
+}
 EXPECTED_PACKAGE_RULES = [
     {
         "matchManagers": ["npm"],
@@ -121,6 +145,7 @@ EXPECTED_PACKAGE_RULES = [
         "automerge": False,
         "dependencyDashboardApproval": True,
     },
+    SECURITY_ONLY_RULE,
 ]
 # Keys that re-enable unattended or scheduled behavior anywhere in the tree.
 # Scanned recursively and independently of the canonical constant, so a
@@ -269,6 +294,12 @@ def validate_bootstrap(contents: str) -> dict[str, Any]:
         raise PolicyError("security PRs must stay with Dependabot")
     if config["packageRules"] != EXPECTED_PACKAGE_RULES:
         raise PolicyError("Renovate admission rules changed")
+    if config["lockFileMaintenance"] != {"enabled": False}:
+        raise PolicyError(
+            "lock file maintenance must stay off in the security-only tier"
+        )
+    if config["packageRules"][-1] != SECURITY_ONLY_RULE:
+        raise PolicyError("the final rule must disable every routine update")
 
     # Constant-independent invariants: survive lockstep edits of the file
     # and canonical constant together.
@@ -321,6 +352,11 @@ def validate_dependabot(contents: str) -> None:
             " them to security updates (versions: genuinely filters them), and"
             " update-types shapes rely on an undocumented implementation"
             " divergence - neither belongs in the security-only phase"
+        )
+    limits = re.findall(r"open-pull-requests-limit:\s*(\d+)", contents)
+    if limits != ["0"]:
+        raise PolicyError(
+            "pip version updates must stay off (open-pull-requests-limit: 0)"
         )
     if contents != CANONICAL_DEPENDABOT:
         raise PolicyError("dependabot.yml is not the canonical pip-only contract")
@@ -549,6 +585,14 @@ class DisabledRenovateBootstrapTests(unittest.TestCase):
         self.assertTrue(dependabot_path.is_file(), "dependabot.yml must exist")
         validate_dependabot(dependabot_path.read_text(encoding="utf-8"))
 
+    def test_dependabot_version_updates_stay_off(self) -> None:
+        mutation = CANONICAL_DEPENDABOT.replace(
+            "open-pull-requests-limit: 0", "open-pull-requests-limit: 10", 1
+        )
+        self.assertNotEqual(mutation, CANONICAL_DEPENDABOT, "fixture no longer applies")
+        with self.assertRaises(PolicyError):
+            validate_dependabot(mutation)
+
     def test_dependabot_scope_regrowth_fails_closed(self) -> None:
         mutations = [
             CANONICAL_DEPENDABOT.replace(
@@ -670,8 +714,18 @@ class DisabledRenovateBootstrapTests(unittest.TestCase):
                 1,
             ),
             CANONICAL_BOOTSTRAP.replace(
-                '      "automerge": false,\n      "dependencyDashboardApproval": true\n    }\n  ]',
-                '      "automerge": true,\n      "dependencyDashboardApproval": true\n    }\n  ]',
+                '      "automerge": false,\n      "dependencyDashboardApproval": true\n    },\n    {\n      "description"',
+                '      "automerge": true,\n      "dependencyDashboardApproval": true\n    },\n    {\n      "description"',
+                1,
+            ),
+            CANONICAL_BOOTSTRAP.replace(
+                '"lockFileMaintenance": {\n    "enabled": false',
+                '"lockFileMaintenance": {\n    "enabled": true',
+                1,
+            ),
+            CANONICAL_BOOTSTRAP.replace(
+                '      "matchPackageNames": ["*"],\n      "enabled": false',
+                '      "matchPackageNames": ["*"],\n      "enabled": true',
                 1,
             ),
         ]
