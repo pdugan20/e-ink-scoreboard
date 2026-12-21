@@ -3,8 +3,9 @@ version: 2
 # version updates. Dependabot security updates stay on in repository
 # settings and are not limited by this setting.
 updates:
-  # Renovate owns routine npm and GitHub Actions updates; Dependabot keeps
-  # pip proposals (human-merged) and repository security updates.
+  # Routine updates are off for every ecosystem. Renovate keeps npm and
+  # GitHub Actions disabled, and this pip entry opens no version-update PRs.
+  # Dependabot security updates still cover every ecosystem.
   - package-ecosystem: 'pip'
     directory: '/'
     cooldown: { default-days: 7 }
