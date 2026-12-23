@@ -95,7 +95,7 @@ services/                   # Systemd service and config templates
 ## Code Style
 
 - **Python**: Ruff (formatter and linter, 88 char, py311 target), double quotes
-- **JavaScript**: Prettier, ESLint, ES modules
+- **JavaScript**: Oxfmt, Oxlint, ES modules
 - **Markdown**: markdownlint
 - Pre-commit hooks enforce all formatting rules
 

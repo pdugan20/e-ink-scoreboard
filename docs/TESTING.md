@@ -350,7 +350,7 @@ it('should call the callback', () => {
 All code is automatically checked before commits:
 
 - **Python**: Ruff (formatter and linter)
-- **JavaScript**: Prettier (formatter), ESLint (linter)
+- **JavaScript**: Oxfmt (formatter), Oxlint (linter)
 - **Markdown**: markdownlint
 
 Install hooks:
@@ -377,7 +377,7 @@ Two workflows run on every push and PR:
 
 2. **Lint & Format** (`.github/workflows/lint-and-format.yml`):
    - Python checks (ruff format, ruff check)
-   - JavaScript checks (prettier, eslint)
+   - JavaScript checks (Oxfmt, Oxlint)
    - Markdown checks (markdownlint)
 
 ## Quality Standards

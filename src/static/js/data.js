@@ -36,7 +36,7 @@ export async function loadTestData() {
     mlbAllFinalData = await mlbAllFinalResponse.json();
     nflTestData = await nflResponse.json();
     cfbTestData = await cfbResponse.json();
-  } catch (error) {
+  } catch {
     // Skip over error
   }
 }
@@ -152,7 +152,7 @@ export async function loadScreensaverData(feedType) {
     } else {
       console.log('Dev server not running, cannot load screensaver');
     }
-  } catch (error) {
+  } catch {
     console.log('Dev server not available, cannot load screensaver');
   }
 }

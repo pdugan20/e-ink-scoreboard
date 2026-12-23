@@ -5,22 +5,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "eslint src/static/js/**/*.js",
-    "lint:fix": "eslint src/static/js/**/*.js --fix",
-    "format": "prettier --write src/static/js/**/*.js",
-    "format:check": "prettier --check src/static/js/**/*.js",
+    "lint": "oxlint src/static/js",
+    "lint:fix": "oxlint --fix src/static/js",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
     "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
-    "@eslint/js": "^9.0.0",
     "@vitest/coverage-v8": "^5.1.0",
     "@vitest/ui": "^5.1.0",
-    "eslint": "^9.39.5",
     "jsdom": "^26.0.0",
-    "prettier": "^3.9.6",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
     "vitest": "^5.1.0"
   }
 }

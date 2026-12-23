@@ -26,22 +26,20 @@ repos:
         args: [--fix, --exit-non-zero-on-fix]
       - id: ruff-format
 
-  # JavaScript/TypeScript: Prettier formatter
-  - repo: https://github.com/rbubley/mirrors-prettier
-    rev: v3.8.1
+  # JavaScript, JSON, YAML and Markdown: Oxfmt and Oxlint from package.json
+  - repo: local
     hooks:
-      - id: prettier
+      - id: oxfmt
+        name: Oxfmt
+        language: system
+        entry: npx --no-install oxfmt --no-error-on-unmatched-pattern
         types_or: [javascript, json, yaml, markdown]
         exclude: ^package-lock\.json$
-
-  # JavaScript: ESLint
-  - repo: https://github.com/pre-commit/mirrors-eslint
-    rev: v9.0.0
-    hooks:
-      - id: eslint
+      - id: oxlint
+        name: Oxlint
+        language: system
+        entry: npx --no-install oxlint
         files: ^src/static/js/.*\.js$
-        additional_dependencies:
-          - '@eslint/js@9.0.0'
 
   # Markdown: markdownlint
   - repo: https://github.com/igorshubovych/markdownlint-cli
