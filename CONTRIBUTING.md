@@ -54,9 +54,9 @@ ruff check --fix .
 
 ### JavaScript
 
-- **Formatter:** Prettier
-- **Linter:** ESLint
-- **Configuration:** `.prettierrc`, `eslint.config.js`
+- **Formatter:** Oxfmt
+- **Linter:** Oxlint
+- **Configuration:** `.oxfmtrc.json`, `.oxlintrc.json`
 
 Run manually:
 
@@ -92,8 +92,8 @@ The following checks run automatically on commit:
 - Merge conflict detection
 - Ruff formatting (Python)
 - Ruff linting (Python)
-- Prettier formatting (JS/JSON/YAML/Markdown)
-- ESLint (JavaScript)
+- Oxfmt formatting (JS/JSON/YAML/Markdown)
+- Oxlint (JavaScript)
 - markdownlint (Markdown)
 
 ## Testing
@@ -123,7 +123,7 @@ All PRs must pass GitHub Actions CI checks:
 
 - **Tests**: Python (3.9, 3.10, 3.11), JavaScript, Integration
 - **Python**: Ruff format --check, Ruff check
-- **JavaScript**: Prettier --check, ESLint
+- **JavaScript**: Oxfmt --check, Oxlint
 - **Markdown**: markdownlint
 
 ## Quick Reference

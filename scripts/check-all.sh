@@ -4,8 +4,8 @@ echo "Running all checks..."
 
 ruff format --check . && \
 ruff check . && \
-npx prettier --check . && \
-npx eslint .
+npm run format:check && \
+npm run lint
 
 if [ $? -eq 0 ]; then
     echo "[SUCCESS] All checks passed!"
