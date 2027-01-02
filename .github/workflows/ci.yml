@@ -116,7 +116,8 @@ jobs:
           pip install -r requirements-test.txt
 
       - name: Run Python tests
-        run: pytest --cov --cov-report=xml --cov-report=term
+        timeout-minutes: 2
+        run: make test-python-coverage
 
       - name: Upload Python coverage to Codecov
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v6
@@ -145,6 +146,7 @@ jobs:
         run: npm ci
 
       - name: Run JavaScript tests
+        timeout-minutes: 2
         run: npm run test:coverage
 
       - name: Upload JavaScript coverage to Codecov
@@ -178,6 +180,7 @@ jobs:
           playwright install chromium
 
       - name: Run integration tests
+        timeout-minutes: 2
         run: pytest -m integration
 
   ci-gate:

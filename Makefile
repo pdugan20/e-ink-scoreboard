@@ -1,4 +1,4 @@
-.PHONY: help install install-hooks lint format check test test-python test-js test-fast test-coverage clean
+.PHONY: help install install-hooks lint format check test test-python test-js test-fast test-coverage test-python-coverage clean
 
 # Detect if we should use venv or global commands
 PYTHON := $(shell command -v python3 2> /dev/null || echo python)
@@ -67,10 +67,10 @@ test-fast:
 	$(PYTEST) -m "not slow and not e2e"
 	npm run test
 
-test-coverage:
-	@echo "Running tests with coverage..."
-	@echo "\n=== Python coverage ==="
-	$(PYTEST) --cov --cov-report=html --cov-report=term
+test-python-coverage: test-python
+	$(PYTHON) tests/check_coverage.py
+
+test-coverage: test-python-coverage
 	@echo "\n=== JavaScript coverage ==="
 	npm run test:coverage
 	@echo "\nCoverage reports generated:"
