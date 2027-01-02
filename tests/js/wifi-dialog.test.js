@@ -45,12 +45,13 @@ it.each(['Field B', 'Field A'])(
     const pending = controls.connect();
     controls.close();
     controls.open(name);
-    expect(node('connect-btn').disabled).toBe(false);
+    expect(node('connect-btn').disabled).toBe(true);
     finish(response({ ssid: 'Field A', status: 'ok' }));
     await pending;
     expect(node('connect-dialog').style.display).toBe('block');
     expect(node('connect-ssid').textContent).toBe(name);
     expect(notify).not.toHaveBeenCalled();
+    expect(node('connect-btn').disabled).toBe(false);
   }
 );
 
@@ -73,4 +74,29 @@ it('passes the exact label from a scan to the dialog and request', async () => {
   );
   finish(response({ ssid: ' Café:Field\\Box ', status: 'ok' }));
   await pending;
+});
+
+it('refreshes status after a cancelled attempt succeeds without changing selection', async () => {
+  controls.open('Field A');
+  const first = controls.connect();
+  controls.close();
+  finish(response({ ssid: 'Field A', status: 'ok' }));
+  await first;
+  expect(fetch.mock.lastCall[0]).toBe('/api/wifi/status');
+  expect(notify).not.toHaveBeenCalled();
+});
+
+it('prevents a second connection while the first is pending', async () => {
+  controls.open('Field A');
+  const first = controls.connect();
+  const complete = finish;
+  controls.open('Field B');
+  controls.connect();
+  expect(
+    fetch.mock.calls.filter(([path]) => path.endsWith('/connect'))
+  ).toHaveLength(1);
+  complete(response({ error: 'Failed' }));
+  await first;
+  expect(node('connect-btn').disabled).toBe(false);
+  expect(notify).not.toHaveBeenCalled();
 });
