@@ -108,3 +108,26 @@ it('keeps ordering across settings reloads', async () => {
   expect(edit(1)[0]).toBe(edit(0)[0]);
   expect(Number(edit(1)[1])).toBeGreaterThan(Number(edit(0)[1]));
 });
+
+it('advances the shared revision after back navigation restores an older document', async () => {
+  select('America/Denver');
+  await vi.advanceTimersByTimeAsync(1);
+  const page = request(0).headers['X-Settings-Edit'].split('/')[0];
+  window.sessionStorage.setItem('scoreboard-edit', page + '/2');
+  window.dispatchEvent(new Event('pageshow'));
+  select('America/Chicago');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request(1).headers['X-Settings-Edit']).toBe(page + '/3');
+});
+
+it('does not rewind the stored counter when retrying an older save', async () => {
+  fetch.mockImplementationOnce(() => new Promise(() => {}));
+  select('America/Denver');
+  await vi.advanceTimersByTimeAsync(1);
+  const first = request(0).headers['X-Settings-Edit'];
+  const next = first.replace('/1', '/2');
+  window.sessionStorage.setItem('scoreboard-edit', next);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(request(1).headers['X-Settings-Edit']).toBe(first);
+  expect(window.sessionStorage.getItem('scoreboard-edit')).toBe(next);
+});

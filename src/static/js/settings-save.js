@@ -7,15 +7,28 @@ export function setupAutosave(form, token, notify) {
   ).join('');
   let revision = 0;
   const storageKey = 'scoreboard-edit';
-  try {
-    const saved = window.sessionStorage.getItem(storageKey);
-    if (/^[a-f0-9]{32}\/[0-9]+$/.test(saved)) {
-      page = saved.split('/')[0];
-      revision = Number(saved.split('/')[1]);
+  function advanceRevision() {
+    // Back navigation can restore an older heap after a newer document saved.
+    try {
+      const saved = window.sessionStorage.getItem(storageKey);
+      if (/^[a-f0-9]{32}\/[0-9]{1,10}$/.test(saved)) {
+        const [id, counter] = saved.split('/');
+        if (!revision) page = id;
+        if (id === page) revision = Math.max(revision, Number(counter));
+      }
+    } catch {
+      // Storage may be disabled. Preserve ordering within this page.
     }
-  } catch {
-    // Storage may be disabled. Preserve ordering within this page.
+    revision++;
+    const edit = `${page}/${revision}`;
+    try {
+      window.sessionStorage.setItem(storageKey, edit);
+    } catch {
+      // Keep saving even if storage is disabled.
+    }
+    return edit;
   }
+
   let pending = {};
   let active = null;
   let timer;
@@ -48,13 +61,7 @@ export function setupAutosave(form, token, notify) {
     const edits = { ...active, ...pending };
     active = edits;
     pending = {};
-    if (!retry) revision++;
-    const edit = `${page}/${revision}`;
-    try {
-      window.sessionStorage.setItem(storageKey, edit);
-    } catch {
-      // Keep saving even if storage is disabled.
-    }
+    const edit = retry ? `${page}/${revision}` : advanceRevision();
     try {
       const response = await fetch('/api/config', {
         method: 'POST',
