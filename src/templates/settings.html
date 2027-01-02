@@ -52,6 +52,9 @@
         <section class="setting-group">
           <h2>Timezone</h2>
           <select name="timezone" class="setting-select">
+            {% if config.timezone not in config.available_timezones %}
+            <option value="{{ config.timezone }}" selected>{{ config.timezone }}</option>
+            {% endif %}
             {% for tz in config.available_timezones %}
             <option value="{{ tz }}" {% if tz == config.timezone %}selected{% endif %}>
               {{ tz }}
@@ -98,6 +101,9 @@
             How often the display updates. Shorter intervals use more resources.
           </p>
           <select name="refresh_interval" class="setting-select">
+            {% if config.refresh_interval not in (360, 900, 1800) %}
+            <option value="{{ config.refresh_interval }}" selected>{{ config.refresh_interval }} seconds</option>
+            {% endif %}
             <option value="360" {% if config.refresh_interval == 360 %}selected{% endif %}>
               6 minutes (recommended for game time)
             </option>
@@ -719,81 +725,19 @@
         }, 3000);
       }
 
+      var toastTimer;
       function showToast(message, type) {
+        clearTimeout(toastTimer);
         var toast = document.getElementById('toast');
         toast.textContent = message;
         toast.className = 'toast show ' + type;
-        setTimeout(function () {
+        toastTimer = setTimeout(function () {
           toast.className = 'toast';
         }, 5000);
       }
 
       // Check for updates on page load
       checkForUpdates();
-
-      // Auto-save: debounce to avoid rapid-fire POSTs when clicking teams
-      var _saveTimer = null;
-
-      function autoSave() {
-        clearTimeout(_saveTimer);
-        _saveTimer = setTimeout(saveSettings, 300);
-      }
-
-      function saveSettings() {
-        var form = document.getElementById('settings-form');
-        var formData = new FormData(form);
-        var data = {};
-
-        data.favorite_teams = formData.getAll('favorite_teams');
-        data.timezone = formData.get('timezone');
-        data.theme = formData.get('theme');
-        data.refresh_interval = parseInt(formData.get('refresh_interval'));
-        data.screensaver_mode = formData.get('screensaver_mode');
-        data.screensaver_feed_type = formData.get('screensaver_feed_type');
-        data.eink_optimized_contrast = form.querySelector(
-          '[name="eink_optimized_contrast"]'
-        ).checked;
-
-        fetch('/api/config', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': '{{ csrf_token() }}',
-          },
-          body: JSON.stringify(data),
-        })
-          .then(function (response) {
-            return response.json().then(function (d) {
-              return { ok: response.ok, data: d };
-            });
-          })
-          .then(function (result) {
-            var toast = document.getElementById('toast');
-            if (result.ok) {
-              toast.textContent = 'Settings saved';
-              toast.className = 'toast show success';
-            } else {
-              toast.textContent =
-                'Error: ' + (result.data.error || 'Unknown error');
-              toast.className = 'toast show error';
-            }
-            setTimeout(function () {
-              toast.className = 'toast';
-            }, 3000);
-          })
-          .catch(function () {
-            var toast = document.getElementById('toast');
-            toast.textContent = 'Network error saving settings';
-            toast.className = 'toast show error';
-            setTimeout(function () {
-              toast.className = 'toast';
-            }, 3000);
-          });
-      }
-
-      // Listen for any form change and auto-save
-      document.getElementById('settings-form')
-        .addEventListener('change', autoSave);
 
       // Format status response
       document.body.addEventListener('htmx:beforeSwap', function (event) {
@@ -857,6 +801,10 @@
           }
         }
       });
+    </script>
+    <script type="module">
+      import { setupAutosave } from '/static/js/settings-save.js';
+      setupAutosave(document.getElementById('settings-form'), {{ csrf_token() | tojson }}, showToast);
     </script>
   </body>
 </html>

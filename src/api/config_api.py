@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from collections import OrderedDict
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -264,9 +265,23 @@ def _render_js_config(updates):
     return content
 
 
-def save_settings(data):
+# Flask serves the Pi in one process. Keep a bounded record of open forms
+# so page-exit saves and earlier in-flight requests cannot land in reverse.
+_last_edits = OrderedDict()
+
+
+def save_settings(data, edit=None):
     """Apply a validated partial edit to the latest committed settings."""
     with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
+        if edit:
+            page, revision = edit
+            seen = _last_edits.get(page, {})
+            data = {
+                key: value for key, value in data.items() if revision > seen.get(key, 0)
+            }
+            if not data:
+                return []
+        updated = list(data)
         eink = read_eink_config()
         if "show_screensaver" in data and "screensaver_mode" not in data:
             mode = read_js_config().get(
@@ -285,6 +300,12 @@ def save_settings(data):
             eink=eink | backend if backend else None,
             js=_render_js_config(frontend) if frontend else None,
         )
+        if edit:
+            _last_edits[page] = seen | dict.fromkeys(data, revision)
+            _last_edits.move_to_end(page)
+            if len(_last_edits) > 128:
+                _last_edits.popitem(last=False)
+        return updated
 
 
 def current_settings():
@@ -339,19 +360,27 @@ def update_config():
         if errors:
             return jsonify({"error": "Validation failed", "details": errors}), 400
 
-        save_settings(data)
+        edit = None
+        if "X-Settings-Edit" in request.headers:
+            match = re.fullmatch(
+                r"([a-f0-9]{32})/([1-9][0-9]{0,9})", request.headers["X-Settings-Edit"]
+            )
+            if not match:
+                return jsonify(error="Invalid edit number"), 400
+            edit = (match[1], int(match[2]))
+        updated = save_settings(data, edit)
 
-        logger.info(f"Configuration updated: {list(data.keys())}")
+        logger.info("Configuration updated: %s", updated)
 
         # Reload settings held by the running scheduler
         service_restarted = False
-        if data.keys() & {"refresh_interval", "screensaver_mode", "show_screensaver"}:
+        if set(updated) & {"refresh_interval", "screensaver_mode", "show_screensaver"}:
             service_restarted = _restart_display_service()
 
         return jsonify(
             {
                 "status": "ok",
-                "updated": list(data.keys()),
+                "updated": updated,
                 "service_restarted": service_restarted,
             }
         )
