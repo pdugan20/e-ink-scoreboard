@@ -131,3 +131,40 @@ it('does not rewind the stored counter when retrying an older save', async () =>
   expect(request(1).headers['X-Settings-Edit']).toBe(first);
   expect(window.sessionStorage.getItem('scoreboard-edit')).toBe(next);
 });
+
+it('starts an independent sequence when a tab copies an active settings page', async () => {
+  select('America/Denver');
+  await vi.advanceTimersByTimeAsync(1);
+  const storage = { ...window.sessionStorage };
+  const other = document.querySelector('form').cloneNode(true);
+  const closeOther = setupAutosave(other, '', vi.fn());
+  try {
+    const zone = other.querySelector('select');
+    zone.value = 'America/Chicago';
+    zone.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(1);
+    window.sessionStorage.clear();
+    Object.entries(storage).forEach(([key, value]) =>
+      window.sessionStorage.setItem(key, value)
+    );
+    select('America/Chicago');
+    await vi.advanceTimersByTimeAsync(1);
+    const id = (index) =>
+      request(index).headers['X-Settings-Edit'].split('/')[0];
+    expect(id(2)).toBe(id(0));
+    expect(id(1)).not.toBe(id(0));
+  } finally {
+    closeOther();
+  }
+});
+
+it('reads a navigation handoff delivered after the pageshow event', async () => {
+  select('America/Denver');
+  await vi.advanceTimersByTimeAsync(1);
+  const page = request(0).headers['X-Settings-Edit'].split('/')[0];
+  window.dispatchEvent(new Event('pageshow'));
+  window.sessionStorage.setItem('scoreboard-edit', page + '/2');
+  select('America/Chicago');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request(1).headers['X-Settings-Edit']).toBe(page + '/3');
+});

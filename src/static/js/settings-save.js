@@ -7,28 +7,39 @@ export function setupAutosave(form, token, notify) {
   ).join('');
   let revision = 0;
   const storageKey = 'scoreboard-edit';
-  function advanceRevision() {
-    // Back navigation can restore an older heap after a newer document saved.
+  // A duplicate tab copies sessionStorage. Only leave a sequence there while
+  // navigating, and claim it as soon as the next document becomes active.
+  function resume() {
     try {
       const saved = window.sessionStorage.getItem(storageKey);
+      window.sessionStorage.removeItem(storageKey);
       if (/^[a-f0-9]{32}\/[0-9]{1,10}$/.test(saved)) {
         const [id, counter] = saved.split('/');
-        if (!revision) page = id;
-        if (id === page) revision = Math.max(revision, Number(counter));
+        if (page !== id) revision = 0;
+        page = id;
+        revision = Math.max(revision, Number(counter));
       }
     } catch {
       // Storage may be disabled. Preserve ordering within this page.
     }
-    revision++;
-    const edit = `${page}/${revision}`;
-    try {
-      window.sessionStorage.setItem(storageKey, edit);
-    } catch {
-      // Keep saving even if storage is disabled.
-    }
-    return edit;
   }
 
+  function handOff() {
+    if (!revision) return;
+    try {
+      const saved = window.sessionStorage.getItem(storageKey);
+      if (
+        saved?.startsWith(page + '/') &&
+        Number(saved.split('/')[1]) > revision
+      )
+        return;
+      window.sessionStorage.setItem(storageKey, `${page}/${revision}`);
+    } catch {
+      // Network saves still work when storage is disabled.
+    }
+  }
+
+  let activeEdit;
   let pending = {};
   let active = null;
   let timer;
@@ -61,7 +72,11 @@ export function setupAutosave(form, token, notify) {
     const edits = { ...active, ...pending };
     active = edits;
     pending = {};
-    const edit = retry ? `${page}/${revision}` : advanceRevision();
+    if (!retry) {
+      // Chromium may deliver the previous page's storage write after pageshow.
+      resume();
+      activeEdit = `${page}/${++revision}`;
+    }
     try {
       const response = await fetch('/api/config', {
         method: 'POST',
@@ -69,7 +84,7 @@ export function setupAutosave(form, token, notify) {
         headers: {
           'Content-Type': 'application/json',
           'X-CSRF-Token': token,
-          'X-Settings-Edit': edit,
+          'X-Settings-Edit': activeEdit,
         },
         body: JSON.stringify(edits),
       });
@@ -96,11 +111,18 @@ export function setupAutosave(form, token, notify) {
     }
   }
 
-  const leaving = () => flush(true);
+  const leaving = () => {
+    flush(true);
+    handOff();
+  };
+  resume();
+  window.addEventListener('pageshow', resume);
   form.addEventListener('change', changed);
   window.addEventListener('pagehide', leaving);
   return () => {
     window.clearTimeout(timer);
+    handOff();
+    window.removeEventListener('pageshow', resume);
     form.removeEventListener('change', changed);
     window.removeEventListener('pagehide', leaving);
   };
