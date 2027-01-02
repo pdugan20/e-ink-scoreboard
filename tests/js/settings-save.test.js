@@ -11,6 +11,7 @@ function select(value) {
 const request = (n) => fetch.mock.calls[n][1];
 
 beforeEach(() => {
+  window.sessionStorage.clear();
   document.body.innerHTML = `<form id="settings-form">
     <select name="timezone"><option>America/Denver</option><option>America/Chicago</option></select>
     <input type="checkbox" name="favorite_teams" value="San Diego Padres" checked />
@@ -78,4 +79,32 @@ it('preserves an earlier pending field while leaving the page', async () => {
   });
   const edit = (n) => request(n).headers['X-Settings-Edit'];
   expect(edit(1)).toEqual(edit(0).replace('/1', '/2'));
+});
+
+it('starts a keepalive save before a tab can disappear', async () => {
+  select('America/Chicago');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(request(0).keepalive).toBe(true);
+});
+
+it('reissues an unacknowledged save with the same id on page exit', async () => {
+  fetch.mockImplementationOnce(() => new Promise(() => {}));
+  select('America/Chicago');
+  await vi.advanceTimersByTimeAsync(301);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(request(1)).toEqual(request(0));
+});
+
+it('keeps ordering across settings reloads', async () => {
+  select('America/Denver');
+  await vi.advanceTimersByTimeAsync(301);
+  stop();
+  stop = setupAutosave(document.querySelector('form'), '', toast);
+  select('America/Chicago');
+  await vi.advanceTimersByTimeAsync(301);
+  const edit = (n) => request(n).headers['X-Settings-Edit'].split('/');
+  expect(edit(1)[0]).toBe(edit(0)[0]);
+  expect(Number(edit(1)[1])).toBeGreaterThan(Number(edit(0)[1]));
 });

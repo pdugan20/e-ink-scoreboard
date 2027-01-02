@@ -464,3 +464,24 @@ def test_older_request_cannot_undo_a_page_exit_save(client):
             assert response.status_code == 200
     assert client.get("/api/config").json["refresh_interval"] == 120
     restart.assert_called_once()
+
+
+def test_late_different_field_survives_reordered_navigation(client):
+    from uuid import uuid4
+
+    page = uuid4().hex
+    for revision, values in [
+        (2, {"timezone": "America/Chicago"}),
+        (1, {"timezone": "America/Denver", "show_standings": True}),
+    ]:
+        assert (
+            client.post(
+                "/api/config",
+                json=values,
+                headers={"X-Settings-Edit": f"{page}/{revision}"},
+            ).status_code
+            == 200
+        )
+    saved = client.get("/api/config").json
+    assert saved["timezone"] == "America/Chicago"
+    assert saved["show_standings"] is True

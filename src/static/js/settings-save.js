@@ -1,11 +1,21 @@
-// Each open form has its own sequence. A final keepalive request can arrive
+// Each tab keeps its sequence across reloads. A final keepalive request can arrive
 // before the save that was already in flight when the page closed.
 export function setupAutosave(form, token, notify) {
-  const page = Array.from(
+  let page = Array.from(
     window.crypto.getRandomValues(new Uint8Array(16)),
     (byte) => byte.toString(16).padStart(2, '0')
   ).join('');
   let revision = 0;
+  const storageKey = 'scoreboard-edit';
+  try {
+    const saved = window.sessionStorage.getItem(storageKey);
+    if (/^[a-f0-9]{32}\/[0-9]+$/.test(saved)) {
+      page = saved.split('/')[0];
+      revision = Number(saved.split('/')[1]);
+    }
+  } catch {
+    // Storage may be disabled. Preserve ordering within this page.
+  }
   let pending = {};
   let active = null;
   let timer;
@@ -20,18 +30,31 @@ export function setupAutosave(form, token, notify) {
       pending[key] =
         key === 'refresh_interval' ? Number(target.value) : target.value;
     }
-    window.clearTimeout(timer);
-    timer = window.setTimeout(() => flush(), 300);
+    if (active) {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => flush(), 300);
+    } else {
+      // Start the first save during the change event, even on an immediate close.
+      window.queueMicrotask(() => flush());
+    }
   }
 
   async function flush(leaving = false) {
     window.clearTimeout(timer);
     timer = null;
-    if ((!leaving && active) || !Object.keys(pending).length) return;
+    const retry = leaving && active && !Object.keys(pending).length;
+    if ((!leaving && active) || (!retry && !Object.keys(pending).length))
+      return;
     const edits = { ...active, ...pending };
     active = edits;
     pending = {};
-    const number = ++revision;
+    if (!retry) revision++;
+    const edit = `${page}/${revision}`;
+    try {
+      window.sessionStorage.setItem(storageKey, edit);
+    } catch {
+      // Keep saving even if storage is disabled.
+    }
     try {
       const response = await fetch('/api/config', {
         method: 'POST',
@@ -39,7 +62,7 @@ export function setupAutosave(form, token, notify) {
         headers: {
           'Content-Type': 'application/json',
           'X-CSRF-Token': token,
-          'X-Settings-Edit': `${page}/${number}`,
+          'X-Settings-Edit': edit,
         },
         body: JSON.stringify(edits),
       });
