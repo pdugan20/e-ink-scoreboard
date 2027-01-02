@@ -445,3 +445,15 @@ def test_web_retry_checks_units_since_running_version_not_only_checkout(checkout
         "upgrade.sh", "--web", git("rev-parse", "main"), git("rev-parse", "installed")
     )
     assert result.returncode == 13
+
+
+def test_web_update_cannot_confirm_modified_application_code(checkout, pi, tmp_path):
+    git, _, frontend = checkout
+    git("commit", "--allow-empty", "-m", "next")
+    git("switch", "installed")
+    source = frontend.with_name("main.js")
+    source.write_text("// local edit")
+    result = pi("upgrade.sh", "--web", git("rev-parse", "main"))
+    assert result.returncode == 14
+    assert source.read_text() == "// local edit"
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main^")

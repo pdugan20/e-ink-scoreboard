@@ -54,6 +54,12 @@ if [ "$WEB" = true ]; then
         echo "[ERROR] Available version changed. Check for updates again." >&2
         exit 12
     fi
+    # Uncommitted application code would make the version check misleading.
+    if ! git diff --quiet HEAD -- src scripts services requirements.txt \
+        ':(exclude)src/eink_config.json' ':(exclude)src/static/js/config.js'; then
+        echo "[ERROR] Local code changes prevent an automatic update." >&2
+        exit 14
+    fi
     # The web service can restart units but cannot install new system files.
     if ! git diff --quiet "$BEFORE" "$TARGET" -- services ||
        ! git diff --quiet "${3:-$BEFORE}" "$TARGET" -- services; then

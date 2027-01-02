@@ -111,6 +111,7 @@ def updater(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / "absent")
     run = Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
     monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(update_api, "_run_upgrade", run)
     return run
 
 
@@ -182,3 +183,22 @@ def test_second_web_upgrade_cannot_race_the_first(updater):
 def test_missing_startup_version_is_an_error(repo, monkeypatch):
     monkeypatch.setattr(update_api, "RUNNING_REVISION", None)
     assert app.test_client().get("/api/update/status?cached=true").status_code == 503
+
+
+def test_timeout_stops_just_the_upgrade_process_group_before_unlock(
+    repo, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / "absent")
+    timeout = subprocess.TimeoutExpired("upgrade", 300)
+    monkeypatch.setattr(subprocess, "run", Mock(side_effect=timeout))
+    process = Mock(pid=54321)
+    process.wait.side_effect = [timeout, 0]
+    launch = Mock(return_value=process)
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    stop = Mock()
+    monkeypatch.setattr(update_api.os, "killpg", stop)
+    assert apply().status_code == 504
+    stop.assert_called_once_with(process.pid, 9)
+    assert launch.call_args.kwargs["start_new_session"]
+    assert process.wait.call_count == 2
+    assert not update_api._upgrade_lock.locked()

@@ -8,7 +8,9 @@ and POST /api/update/apply to run the upgrade script.
 import logging
 import os
 import re
+import signal
 import subprocess
+from contextlib import suppress
 from datetime import datetime
 from threading import Lock
 
@@ -107,6 +109,27 @@ def update_status():
         ), 503
 
 
+def _run_upgrade(command, env):
+    # pip and Playwright may outlive a timed-out shell. Give this invocation
+    # its own process group and reap it before another web update can start.
+    process = subprocess.Popen(
+        command,
+        cwd=PROJECT_DIR,
+        env=env,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        return subprocess.CompletedProcess(command, process.wait(timeout=300))
+    except subprocess.TimeoutExpired:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        raise
+
+
 @update_bp.route("/api/update/apply", methods=["POST"])
 @login_required
 def apply_update():
@@ -133,14 +156,11 @@ def apply_update():
             "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:"
             + env.get("PATH", "")
         )
-        result = subprocess.run(
-            ["/bin/bash", UPGRADE_SCRIPT, "--web", target, RUNNING_REVISION],
-            capture_output=True,
-            text=True,
-            timeout=300,
-            cwd=PROJECT_DIR,
-            env=env,
+        result = _run_upgrade(
+            ["/bin/bash", UPGRADE_SCRIPT, "--web", target, RUNNING_REVISION], env=env
         )
+        if result.returncode == 14:
+            return jsonify(error="Local code changes prevent an automatic update"), 409
         if result.returncode == 12:
             return jsonify(error="Available version changed. Check again."), 409
         if result.returncode == 13:
