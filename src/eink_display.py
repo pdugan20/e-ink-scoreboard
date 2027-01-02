@@ -124,7 +124,11 @@ class EinkDisplayController:
                     try:
                         with temp:
                             json.dump(
-                                {"idle_until": self.refresh_controller.idle_until}, temp
+                                {
+                                    "idle_until": self.refresh_controller.idle_until,
+                                    "waiting_for_scores": self.refresh_controller.waiting_for_scores,
+                                },
+                                temp,
                             )
                         os.replace(temp.name, heartbeat_path)
                     finally:

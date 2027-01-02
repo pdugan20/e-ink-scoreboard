@@ -4,19 +4,12 @@ Unit tests for RefreshController class.
 Tests refresh timing, memory management, and display update logic.
 """
 
-import sys
-from unittest.mock import MagicMock, Mock, call, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 from freezegun import freeze_time
 
-# Mock the config module before importing RefreshController
-sys.modules["config"] = MagicMock()
-sys.modules["config.memory_config"] = MagicMock(MEMORY_STARTUP_WAIT_MB=100)
-sys.modules["utils"] = MagicMock()
-sys.modules["utils.logging_config"] = MagicMock()
-
-from src.display.refresh_controller import RefreshController  # noqa: E402
+from src.display.refresh_controller import RefreshController
 
 
 @pytest.mark.unit
@@ -485,3 +478,10 @@ def test_feed_outage_rechecked_before_next_hour():
     board = run_schedule([state()] * 3, feed=[False, True])
     assert board.game_checker.check_screensaver_eligible.call_count == 2
     assert board.refresh_display.call_count == 2
+
+
+def test_unavailable_schedule_leaves_panel_untouched_and_rechecks():
+    unavailable = dict(state(), unavailable=True)
+    board = run_schedule([unavailable, state("Top 9th"), unavailable])
+    board.refresh_display.assert_called_once_with(force_update=True)
+    board.game_checker.check_screensaver_eligible.assert_not_called()

@@ -5,6 +5,7 @@ Game status checking logic for e-ink display controller.
 import logging
 import time
 from datetime import datetime
+from urllib.parse import urlsplit
 
 import requests
 
@@ -18,7 +19,10 @@ class GameChecker:
 
     def __init__(self, web_server_url):
         self.web_server_url = web_server_url
-        self.base_url = web_server_url.replace("/display", "")
+        url = urlsplit(web_server_url)
+        self.base_url = url._replace(
+            path=url.path.rstrip("/").removesuffix("/display"), query="", fragment=""
+        ).geturl()
         self._last_game_state = None
         self._game_state_cache_time = 0
         self._api_failure_count = 0
@@ -43,10 +47,11 @@ class GameChecker:
         """Get fallback game state when API is unavailable or cache is stale."""
         # Don't use stale cache from previous day
         if self._last_game_state and self._last_cache_date == current_date:
-            return self._last_game_state
+            return {**self._last_game_state, "unavailable": True}
         else:
             # Return safe default for new day when API is unavailable
             return {
+                "unavailable": True,
                 "has_active_games": False,
                 "has_any_games": False,
                 "games": [],
@@ -92,15 +97,15 @@ class GameChecker:
                 logger.warning(f"Could not fetch game data: {response.status_code}")
                 return self._get_fallback_game_state(current_date)
 
-            # Reset failure count on success
-            self._api_failure_count = 0
-
             response_data = response.json()
             # Handle both wrapped and raw response formats
             if isinstance(response_data, dict) and "games" in response_data:
                 games = response_data["games"]
             else:
                 games = response_data
+
+            if not isinstance(games, list):
+                raise ValueError("Expected a list of games")
 
             # Analyze all games in one pass
             active_games = []
@@ -136,6 +141,9 @@ class GameChecker:
                 "games": games,
             }
 
+            # Only a decoded and classified slate counts as a successful poll.
+            self._api_failure_count = 0
+            self._circuit_open_until = 0
             # Cache the result
             self._last_game_state = game_state
             self._game_state_cache_time = current_time

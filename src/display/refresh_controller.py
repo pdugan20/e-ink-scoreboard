@@ -22,6 +22,7 @@ class RefreshController:
     def __init__(self, config, game_checker, screenshot_controller):
         self.config = config
         self.idle_until = 0
+        self.waiting_for_scores = False
         self.game_checker = game_checker
         self.screenshot_controller = screenshot_controller
 
@@ -148,6 +149,14 @@ class RefreshController:
             try:
                 now = datetime.now()
                 state = self.game_checker.get_game_state()
+                self.waiting_for_scores = state.get("unavailable", False)
+                if self.waiting_for_scores:
+                    # Keep the previous panel contents. Never commit an outage as
+                    # an empty schedule or start the postgame sleep on stale data.
+                    interval = int(self.config["refresh_interval"])
+                    self.idle_until = time.time() + interval + 180
+                    time.sleep(interval)
+                    continue
                 active = state["has_active_games"]
                 scheduled = state.get("scheduled_games", [])
                 finals = state.get("final_games", [])

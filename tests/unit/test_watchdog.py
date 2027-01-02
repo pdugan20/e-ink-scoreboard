@@ -90,3 +90,15 @@ def test_failed_restart_keeps_failure_state(monitor):
     assert monitor.should_restart()
     assert not monitor.restart_timestamps
     wd.time.sleep.assert_not_called()
+
+
+def test_upstream_outage_at_boot_does_not_trigger_reboot(monitor, tmp_path):
+    heartbeat = tmp_path / "HEARTBEAT"
+    heartbeat.write_text(
+        json.dumps({"idle_until": time.time() + 360, "waiting_for_scores": True})
+    )
+    assert all(monitor.run_checks() for _ in range(5))
+    heartbeat.write_text(
+        json.dumps({"idle_until": time.time() - 1, "waiting_for_scores": True})
+    )
+    assert not all(monitor.run_checks() for _ in range(5))
