@@ -424,3 +424,15 @@ def test_multiline_favorites_match_feed_after_edit(client):
     updated = get_favorite_teams_from_config()
     assert updated["mlb"] == names[:2]
     assert updated["nfl"] == ["Buffalo Bills"]
+
+
+def test_conflicting_screensaver_fields_cannot_report_success(client):
+    with patch.object(
+        config_api, "_restart_display_service", return_value=True
+    ) as restart:
+        response = client.post(
+            "/api/config",
+            json={"show_screensaver": False, "screensaver_mode": "no_games"},
+        )
+    assert response.status_code == 400
+    restart.assert_not_called()

@@ -441,6 +441,9 @@ def validate_config(data):
                 f"Must be one of: {list(SCREENSAVER_MODE_MAP.keys())}"
             )
 
+        elif "show_screensaver" in data and data["show_screensaver"] != (mode != "off"):
+            errors.append("show_screensaver conflicts with screensaver_mode")
+
     if "screensaver_feed_type" in data:
         feed_type = data["screensaver_feed_type"]
         if feed_type not in SCREENSAVER_FEED_TYPES:
