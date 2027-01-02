@@ -116,3 +116,50 @@ def test_overlapping_partial_saves_are_serialized(files, first, second):
     for key, expected in (first | second).items():
         assert data[key] == expected
     assert set(backend.parent.iterdir()) == {backend, frontend}
+
+
+def test_rollback_does_not_need_free_space(files, monkeypatch):
+    from config import settings_store
+
+    backend, frontend, restart = files
+    before = backend.read_bytes(), frontend.read_bytes()
+    replace = os.replace
+
+    def full(*args, **kwargs):
+        raise OSError("disk full")
+
+    def fail_second(source, target):
+        if Path(target) == frontend:
+            monkeypatch.setattr(settings_store, "NamedTemporaryFile", full)
+            full()
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", fail_second)
+    assert save({"screensaver_mode": "off"}).status_code == 500
+    assert (backend.read_bytes(), frontend.read_bytes()) == before
+    assert app.test_client().get("/settings").status_code == 200
+    restart.assert_not_called()
+
+
+def test_sync_failure_rolls_back_single_file(files, monkeypatch):
+    backend, _, restart = files
+    before = backend.read_bytes()
+    sync = os.fsync
+
+    def fail_after_rename(fd):
+        if backend.read_bytes() != before:
+            raise OSError("sync failed")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_after_rename)
+    assert save({"refresh_interval": 120}).status_code == 500
+    assert backend.read_bytes() == before
+    restart.assert_not_called()
+
+
+def test_ordinary_reads_leave_previous_user_backups_alone(files):
+    backend, _, _ = files
+    backup = backend.with_name(f".{backend.name}.previous")
+    backup.write_text("user backup")
+    assert app.test_client().get("/api/config").status_code == 200
+    assert backup.read_text() == "user backup"
