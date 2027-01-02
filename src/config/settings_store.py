@@ -69,7 +69,26 @@ def settings_transaction(backend, frontend):
     The previous contents remain available until both renames are durable.
     A reader after an interruption restores the last committed pair first.
     """
-    backend, frontend = Path(backend), Path(frontend)
+    backend, frontend = Path(backend).absolute(), Path(frontend).absolute()
+    backends = {backend}
+    if frontend == JS_PATH:
+        # An upgrade always edits the tracked pair, while a running server
+        # may use an external JSON file. Recover both before reading config.js.
+        backends.update((SRC / "eink_config.json", runtime_path()))
+
+    # Lock stable directories in the same order even across file replacements.
+    with ExitStack() as locks:
+        for directory in sorted({p.parent.resolve() for p in backends | {frontend}}):
+            fd = os.open(directory, os.O_RDONLY)
+            locks.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        for other in backends - {backend}:
+            _recover_pair(other, frontend)
+        yield _recover_pair(backend, frontend)
+
+
+def _recover_pair(backend, frontend):
+    """Recover a locked pair and return its publisher."""
     journal = backend.with_name(f".{backend.name}.scoreboard-pending")
 
     committed = journal.with_suffix(".scoreboard-committed")
@@ -133,16 +152,9 @@ def settings_transaction(backend, frontend):
         except OSError:
             logging.exception("Could not remove old settings backups")
 
-    # Replacements change file inodes. Lock both parent directories in a
-    # stable order, since an external JSON file still shares the checkout's JS.
-    with ExitStack() as locks:
-        for directory in sorted({path.parent.resolve() for path in paths}):
-            fd = os.open(directory, os.O_RDONLY)
-            locks.callback(os.close, fd)
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        if journal.exists():
-            rollback(backup_paths(UUID(journal.read_text())))
-        if committed.exists():
-            discard_backups(backup_paths(UUID(committed.read_text())))
-            committed.unlink()
-        yield publish
+    if journal.exists():
+        rollback(backup_paths(UUID(journal.read_text())))
+    if committed.exists():
+        discard_backups(backup_paths(UUID(committed.read_text())))
+        committed.unlink()
+    return publish
