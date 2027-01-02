@@ -7,12 +7,16 @@ import json
 import os
 import random
 import re
-import signal
-from datetime import datetime
+import time
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from io import BytesIO
 from urllib.parse import urljoin
 
 import feedparser
+import requests
+
+FRESHNESS_WINDOW = timedelta(days=7)
 
 
 class ScreensaverService:
@@ -115,21 +119,27 @@ class ScreensaverService:
             if not feed or not feed.entries:
                 return self._create_error_response(f"No articles found for {team_name}")
 
-            # Get the last 10 articles (or fewer if there aren't 10)
-            recent_articles = feed.entries[:10]
+            now = datetime.now(UTC)
+            candidates = [
+                entry
+                for entry in feed.entries
+                if self._extract_image_url(entry)
+                and (feed_type != "photos" or self._is_landscape_image(entry))
+            ]
+            recent = [entry for entry in candidates if self._is_recent(entry, now)]
+            # AP can refresh successfully with the same last game all winter.
+            # Decline those photos so the existing news fallback gets a turn.
+            if feed_type == "photos" and not recent:
+                return self._create_error_response(
+                    f"No recent landscape photos for {team_name}"
+                )
+            if not candidates:
+                return self._create_error_response(
+                    f"No illustrated articles for {team_name}"
+                )
 
-            # For photos feed, filter to landscape-only images
-            if feed_type == "photos":
-                recent_articles = [
-                    a for a in recent_articles if self._is_landscape_image(a)
-                ]
-                if not recent_articles:
-                    return self._create_error_response(
-                        f"No landscape photos found for {team_name}"
-                    )
-
-            # Choose one article at random
-            selected_article = random.choice(recent_articles)
+            # Prefer this week's news, keeping slower team feeds usable.
+            selected_article = random.choice((recent or candidates)[:10])
 
             # Process the article data
             return self._process_article(selected_article, team_name, feed_type)
@@ -139,60 +149,34 @@ class ScreensaverService:
                 f"Error fetching article for {team_name}: {str(e)}"
             )
 
+    @staticmethod
+    def _is_recent(entry, now):
+        try:
+            published = parsedate_to_datetime(entry.get("published", ""))
+            if published.tzinfo is None:
+                published = published.replace(tzinfo=UTC)
+            return now - FRESHNESS_WINDOW <= published <= now
+        except (TypeError, ValueError, OverflowError):
+            return False
+
     def _parse_feed_with_timeout(self, rss_url, timeout=10):
-        """Parse RSS feed with timeout to prevent hanging."""
-        import threading
-
-        # Check if we're in main thread for signal support
-        if threading.current_thread() is threading.main_thread() and hasattr(
-            signal, "SIGALRM"
-        ):
-            # Original signal-based implementation for main thread
-            def timeout_handler(signum, frame):
-                raise TimeoutError(
-                    f"RSS feed parsing timed out after {timeout} seconds"
-                )
-
-            old_handler = signal.signal(signal.SIGALRM, timeout_handler)
-            signal.alarm(timeout)
-
-            try:
-                feed = feedparser.parse(rss_url)
-                signal.alarm(0)  # Cancel the alarm
-                return feed
-            except TimeoutError:
-                print(f"RSS feed parsing timed out for {rss_url}")
-                return None
-            except Exception as e:
-                signal.alarm(0)  # Cancel the alarm
-                raise e
-            finally:
-                signal.signal(signal.SIGALRM, old_handler)
-        else:
-            # Thread-safe implementation for Flask dev server and other threads
-            result = {"feed": None, "error": None}
-
-            def parse_feed():
-                try:
-                    result["feed"] = feedparser.parse(rss_url)
-                except Exception as e:
-                    result["error"] = e
-
-            thread = threading.Thread(target=parse_feed)
-            thread.daemon = True
-            thread.start()
-            thread.join(timeout)
-
-            if thread.is_alive():
-                # Thread is still running, timeout occurred
-                print(f"RSS feed parsing timed out for {rss_url}")
-                return None
-
-            if result["error"]:
-                print(f"RSS feed parsing failed for {rss_url}: {result['error']}")
-                return None
-
-            return result["feed"]
+        """Apply the timeout to network I/O, then parse the downloaded XML locally."""
+        try:
+            deadline = time.monotonic() + timeout
+            with requests.get(
+                rss_url, stream=True, timeout=min(timeout, 4)
+            ) as response:
+                response.raise_for_status()
+                xml = BytesIO()
+                # Check elapsed time between reads, even if data keeps trickling in.
+                while chunk := response.raw.read1(65536, decode_content=True):
+                    if time.monotonic() >= deadline:
+                        return None
+                    xml.write(chunk)
+                xml.seek(0)
+                return feedparser.parse(xml)
+        except requests.RequestException:
+            return None
 
     def _is_landscape_image(self, article):
         """Check if article's media_content image is landscape orientation.

@@ -9,6 +9,7 @@ import sys
 from datetime import datetime
 
 import pytest
+from freezegun import freeze_time
 
 # Add src to path for imports
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../src"))
@@ -183,16 +184,18 @@ class TestInvalidLeagueEndpoint:
 class TestScreensaverEndpoint:
     """Integration tests for /api/screensaver/<league> endpoint"""
 
-    def test_screensaver_no_favorite_teams(self, client):
+    def test_screensaver_no_favorite_teams(self, client, monkeypatch):
         """Test screensaver when no favorite teams configured"""
-        # Act
+        monkeypatch.setattr(
+            "api.screensaver_api.get_favorite_teams_from_config", lambda: {}
+        )
+        before = list(sys.path)
         response = client.get("/api/screensaver/mlb")
 
         # Assert
         assert response.status_code == 200
-        data = response.get_json()
-        # Should return empty dict when no favorites
-        assert isinstance(data, dict)
+        assert response.get_json() == {}
+        assert sys.path == before
 
     def test_screensaver_invalid_league(self, client):
         """Test screensaver with league not in config"""
@@ -201,9 +204,7 @@ class TestScreensaverEndpoint:
 
         # Assert
         assert response.status_code == 200
-        data = response.get_json()
-        # Should return empty dict for unconfigured league
-        assert isinstance(data, dict)
+        assert response.get_json() == {}
 
 
 @pytest.mark.integration
@@ -232,3 +233,33 @@ class TestDisplayEndpoint:
         # Assert
         assert response.status_code == 200
         assert response.content_type.startswith("text/html")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("mode", ["both", "photos"])
+@freeze_time("2027-01-02 12:00:00")
+def test_offseason_photos_fall_back_to_fresh_news(client, monkeypatch, mode):
+    import feedparser
+
+    def feed(_service, url, timeout):
+        photo = "newsroom.ap.org" in url
+        date = (
+            "Sun, 27 Sep 2026 22:26:33 GMT"
+            if photo
+            else "Fri, 01 Jan 2027 06:00:00 GMT"
+        )
+        return feedparser.parse(f"""<rss version="2.0"><channel><item>
+            <title>Mariners</title><pubDate>{date}</pubDate>
+            <enclosure type="image/jpeg" url="https://example.com/item.jpg"/>
+        </item></channel></rss>""")
+
+    monkeypatch.setattr(
+        "api.screensaver_api.get_favorite_teams_from_config",
+        lambda: {"mlb": ["Seattle Mariners"]},
+    )
+    monkeypatch.setattr(
+        "services.screensaver_service.ScreensaverService._parse_feed_with_timeout", feed
+    )
+    data = client.get(f"/api/screensaver/mlb?feed_type={mode}").get_json()
+    assert data["feed_source"] == "news"
+    assert data["published"] == "January 01, 2027"
