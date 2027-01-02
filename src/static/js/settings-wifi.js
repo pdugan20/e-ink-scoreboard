@@ -52,3 +52,100 @@ export function setupWifiScan(open) {
   node('scan-btn').addEventListener('click', scan);
   return scan;
 }
+
+export function setupWifi(token, notify) {
+  const button = node('connect-btn');
+  let selection;
+  let connecting = false;
+  let statusRequest = 0;
+
+  async function loadStatus() {
+    const request = ++statusRequest;
+    const status = node('status');
+    try {
+      const response = await fetch('/api/wifi/status');
+      const data = await response.json();
+      if (request !== statusRequest) return;
+      if (!response.ok || data.error) {
+        status.textContent = data.error || 'Could not load WiFi status';
+        node('scan-btn').hidden = data.error === 'nmcli not available';
+        return;
+      }
+      node('scan-btn').hidden = false;
+      if (!data.connected) {
+        status.innerHTML =
+          '<p class="setting-description"><span class="status-dot"></span> Not connected to WiFi</p>';
+        return;
+      }
+      status.innerHTML = `<div class="status-grid">
+        <div class="status-item"><span class="status-label">Network</span>
+          <span class="status-value"><span class="status-dot active"></span></span></div>
+        <div class="status-item"><span class="status-label">IP Address</span>
+          <span class="status-value"></span></div></div>`;
+      const [name, address] = status.querySelectorAll('.status-value');
+      name.append(data.network);
+      address.textContent = data.ip_address || 'Unknown';
+    } catch {
+      if (request === statusRequest)
+        status.textContent = 'Could not load WiFi status';
+    }
+  }
+
+  function open(ssid) {
+    selection = { ssid };
+    node('connect-ssid').textContent = ssid;
+    node('connect-password').value = '';
+    node('connect-dialog').style.display = 'block';
+    node('connect-password').focus();
+    button.disabled = connecting;
+    button.textContent = connecting ? 'Connecting...' : 'Connect';
+  }
+
+  function close() {
+    selection = null;
+    node('connect-dialog').style.display = 'none';
+    node('connect-password').value = '';
+  }
+
+  async function connect() {
+    const selected = selection;
+    if (!selected || connecting) return;
+    connecting = true;
+    button.disabled = true;
+    button.textContent = 'Connecting...';
+    try {
+      const response = await fetch('/api/wifi/connect', {
+        method: 'POST',
+        signal: AbortSignal.timeout(40000),
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+        body: JSON.stringify({
+          ssid: selected.ssid,
+          password: node('connect-password').value,
+        }),
+      });
+      const data = await response.json();
+      const connected =
+        response.ok && data.status === 'ok' && data.ssid === selected.ssid;
+      if (connected) loadStatus();
+      if (selection !== selected) return;
+      if (connected) {
+        notify('Connected to ' + selected.ssid, 'success');
+        close();
+      } else {
+        notify(data.error || 'Connection failed', 'error');
+      }
+    } catch {
+      if (selection === selected) notify('Network error', 'error');
+    } finally {
+      connecting = false;
+      button.disabled = false;
+      button.textContent = 'Connect';
+    }
+  }
+
+  const scan = setupWifiScan(open);
+  node('cancel-btn').addEventListener('click', close);
+  button.addEventListener('click', connect);
+  loadStatus();
+  return { open, close, connect, scan };
+}

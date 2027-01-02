@@ -302,7 +302,6 @@
               <button
                 type="button"
                 class="btn-save"
-                onclick="connectToWifi()"
                 id="wifi-connect-btn"
               >
                 Connect
@@ -310,7 +309,7 @@
               <button
                 type="button"
                 class="btn-restart btn-restart-secondary"
-                onclick="closeWifiDialog()"
+                id="wifi-cancel-btn"
               >
                 Cancel
               </button>
@@ -321,111 +320,6 @@
     </div>
 
     <script>
-      // WiFi management
-      var _wifiSelectedSsid = '';
-
-      function loadWifiStatus() {
-        fetch('/api/wifi/status')
-          .then(function (r) {
-            return r.json();
-          })
-          .then(function (data) {
-            var el = document.getElementById('wifi-status');
-            if (data.error) {
-              el.innerHTML =
-                '<p class="setting-description">WiFi management not available (nmcli not found)</p>';
-              document.getElementById('wifi-scan-btn').style.display = 'none';
-              return;
-            }
-            if (data.connected) {
-              el.innerHTML =
-                '<div class="status-grid">' +
-                '<div class="status-item">' +
-                '<span class="status-label">Network</span>' +
-                '<span class="status-value"><span class="status-dot active"></span>' +
-                data.network +
-                '</span></div>' +
-                '<div class="status-item">' +
-                '<span class="status-label">IP Address</span>' +
-                '<span class="status-value">' +
-                (data.ip_address || 'Unknown') +
-                '</span></div></div>';
-            } else {
-              el.innerHTML =
-                '<p class="setting-description"><span class="status-dot"></span> Not connected to WiFi</p>';
-            }
-          })
-          .catch(function () {
-            document.getElementById('wifi-status').innerHTML =
-              '<p class="setting-description">Could not load WiFi status</p>';
-          });
-      }
-
-      function showWifiDialog(ssid) {
-        _wifiSelectedSsid = ssid;
-        document.getElementById('wifi-connect-ssid').textContent = ssid;
-        document.getElementById('wifi-connect-password').value = '';
-        document.getElementById('wifi-connect-dialog').style.display = 'block';
-        document.getElementById('wifi-connect-password').focus();
-      }
-
-      function closeWifiDialog() {
-        document.getElementById('wifi-connect-dialog').style.display = 'none';
-        _wifiSelectedSsid = '';
-      }
-
-      function connectToWifi() {
-        var password = document.getElementById('wifi-connect-password').value;
-        var btn = document.getElementById('wifi-connect-btn');
-        btn.disabled = true;
-        btn.textContent = 'Connecting...';
-
-        fetch('/api/wifi/connect', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRF-Token': '{{ csrf_token() }}',
-          },
-          body: JSON.stringify({ ssid: _wifiSelectedSsid, password: password }),
-        })
-          .then(function (response) {
-            return response.json().then(function (data) {
-              return { ok: response.ok, data: data };
-            });
-          })
-          .then(function (result) {
-            var toast = document.getElementById('toast');
-            if (result.ok) {
-              toast.textContent = 'Connected to ' + _wifiSelectedSsid;
-              toast.className = 'toast show success';
-              closeWifiDialog();
-              loadWifiStatus();
-            } else {
-              toast.textContent =
-                'Failed: ' + (result.data.error || 'Unknown error');
-              toast.className = 'toast show error';
-            }
-            setTimeout(function () {
-              toast.className = 'toast';
-            }, 3000);
-          })
-          .catch(function () {
-            var toast = document.getElementById('toast');
-            toast.textContent = 'Network error';
-            toast.className = 'toast show error';
-            setTimeout(function () {
-              toast.className = 'toast';
-            }, 3000);
-          })
-          .finally(function () {
-            btn.disabled = false;
-            btn.textContent = 'Connect';
-          });
-      }
-
-      // Load WiFi status on page load
-      loadWifiStatus();
-
       // Restart a service via the API
       function restartService(serviceName) {
         var btn = document.getElementById(
@@ -741,9 +635,10 @@
     </script>
     <script type="module">
       import { setupAutosave } from '/static/js/settings-save.js';
-      import { setupWifiScan } from '/static/js/settings-wifi.js';
-      setupWifiScan(showWifiDialog);
-      setupAutosave(document.getElementById('settings-form'), {{ csrf_token() | tojson }}, showToast);
+      import { setupWifi } from '/static/js/settings-wifi.js';
+      const token = {{ csrf_token() | tojson }};
+      setupAutosave(document.getElementById('settings-form'), token, showToast);
+      setupWifi(token, showToast);
     </script>
   </body>
 </html>
