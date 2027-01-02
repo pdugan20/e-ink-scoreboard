@@ -221,3 +221,35 @@ def test_recover_between_git_removing_and_replacing_a_settings_file(files):
         publish(js="new", before_replace=interrupt)
     assert app.test_client().get("/api/config").status_code == 200
     assert frontend.read_bytes() == before
+
+
+def test_upgrade_cannot_overwrite_a_save_from_an_external_config(files, monkeypatch):
+    from config.settings_store import settings_transaction
+
+    backend, frontend, _ = files
+    external = backend.parent / "runtime" / "preferences.json"
+    external.parent.mkdir()
+    external.write_bytes(backend.read_bytes())
+    monkeypatch.setattr(config, "EINK_CONFIG_PATH", str(external))
+    saving = Event()
+
+    def change_timezone():
+        saving.set()
+        return save({"timezone": "America/Phoenix"})
+
+    with ThreadPoolExecutor(1) as pool:
+        # The updater merges the tracked pair while Flask uses a different
+        # backend location. Both still read and replace the same config.js.
+        with settings_transaction(backend, frontend) as publish:
+            merged = frontend.read_text() + "\n// new default\n"
+            edit = pool.submit(change_timezone)
+            assert saving.wait(3)
+            try:
+                edit.result(timeout=0.25)
+            except TimeoutError:
+                pass
+            publish(js=merged)
+        assert edit.result(timeout=3).status_code == 200
+
+    assert "// new default" in frontend.read_text()
+    assert config.read_js_config()["timezone"] == "America/Phoenix"

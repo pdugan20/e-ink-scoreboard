@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import stat
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
@@ -133,16 +133,16 @@ def settings_transaction(backend, frontend):
         except OSError:
             logging.exception("Could not remove old settings backups")
 
-    # Locking the file itself would leave a waiter holding the old inode
-    # as soon as the first writer replaces it.
-    fd = os.open(backend.parent, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    # Replacements change file inodes. Lock both parent directories in a
+    # stable order, since an external JSON file still shares the checkout's JS.
+    with ExitStack() as locks:
+        for directory in sorted({path.parent.resolve() for path in paths}):
+            fd = os.open(directory, os.O_RDONLY)
+            locks.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
         if journal.exists():
             rollback(backup_paths(UUID(journal.read_text())))
         if committed.exists():
             discard_backups(backup_paths(UUID(committed.read_text())))
             committed.unlink()
         yield publish
-    finally:
-        os.close(fd)
