@@ -278,3 +278,31 @@ def test_invalid_slate_is_not_a_no_game_day(client, requests_mock, body):
     requests_mock.get("https://statsapi.mlb.com/api/v1/standings", json={"records": []})
     requests_mock.get("https://statsapi.mlb.com/api/v1/schedule/games/", json=body)
     assert client.get("/api/scores/MLB").status_code == 503
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("missing", ["team", "score"])
+def test_incomplete_slate_never_declares_final(
+    client, requests_mock, mock_mlb_api_response, missing
+):
+    import copy
+
+    from display.game_checker import GameChecker
+
+    games = mock_mlb_api_response["dates"][0]["games"]
+    live = copy.deepcopy(games[0])
+    live["status"]["detailedState"] = "In Progress"
+    del live["teams"]["home"][missing]
+    games.append(live)
+    requests_mock.get("https://statsapi.mlb.com/api/v1/standings", json={"records": []})
+    requests_mock.get(
+        "https://statsapi.mlb.com/api/v1/schedule/games/", json=mock_mlb_api_response
+    )
+    result = client.get("/api/scores/MLB").get_json()
+    assert [game["status"] for game in result["games"]] == ["Final"]
+    assert result["all_games_final"] is False
+    requests_mock.get("http://localhost/api/scores/MLB", json=result)
+    assert (
+        GameChecker("http://localhost/display").get_game_state()["all_games_final"]
+        is False
+    )

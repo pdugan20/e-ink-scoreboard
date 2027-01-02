@@ -88,6 +88,11 @@ def _parse_games(events, parse, limit=None):
 
 
 def fetch_mlb_games():
+    games, _ = fetch_mlb_schedule()
+    return games
+
+
+def fetch_mlb_schedule():
     """Fetch today's schedule. A real empty day is distinct from an outage."""
     today = datetime.now().strftime("%Y-%m-%d")
     url = f"{MLB_API_BASE}/schedule/games/?sportId=1&date={today}&hydrate=linescore"
@@ -102,7 +107,8 @@ def fetch_mlb_games():
     if invalid_day and not events:
         raise requests.RequestException("Invalid MLB schedule")
     standings = fetch_mlb_standings() if events else {}
-    return _parse_games(events, lambda event: _mlb_card(event, standings))
+    games = _parse_games(events, lambda event: _mlb_card(event, standings))
+    return games, not invalid_day and len(games) == len(events)
 
 
 def _mlb_card(game, standings):
@@ -115,11 +121,17 @@ def _mlb_card(game, standings):
         for word in ("At", "Of", "The"):
             venue = venue.replace(f" {word} ", f" {word.lower()} ")
 
+    # A scheduled game can omit the score. Never invent a live or final zero.
+    default = (
+        None
+        if status.startswith(("In Progress", "Final", "Game Over", "Completed"))
+        else 0
+    )
     card = {
         "away_team": away_team,
         "home_team": home_team,
-        "away_score": away.get("score", 0),
-        "home_score": home.get("score", 0),
+        "away_score": away.get("score", default),
+        "home_score": home.get("score", default),
         "away_record": standings.get(away_team, ""),
         "home_record": standings.get(home_team, ""),
         "status": status,
@@ -153,11 +165,12 @@ def _nfl_card(event):
     away, home = teams["away"], teams["home"]
     status = event.get("status") or competition["status"]
     detail = status["type"]["description"]
+    default = 0 if detail == "Scheduled" else None
     card = {
         "away_team": away["team"]["displayName"],
         "home_team": home["team"]["displayName"],
-        "away_score": int(away.get("score") or 0),
-        "home_score": int(home.get("score") or 0),
+        "away_score": int(away.get("score", default)),
+        "home_score": int(home.get("score", default)),
         "status": detail,
     }
     if detail == "In Progress":

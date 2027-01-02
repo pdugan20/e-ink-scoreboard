@@ -629,3 +629,12 @@ def test_mlb_bad_date_does_not_discard_a_valid_day(
     requests_mock.get(f"{MLB_API_BASE}/standings", json={"records": []})
     requests_mock.get(f"{MLB_API_BASE}/schedule/games/", json=mock_mlb_api_response)
     assert [g["status"] for g in fetch_mlb_games()] == ["Final"]
+
+
+def test_nfl_missing_live_score_is_not_zero(requests_mock, mock_nfl_api_response):
+    mock_nfl_api_response["events"][0]["competitions"][0]["competitors"][0]["score"] = (
+        None
+    )
+    requests_mock.get(f"{NFL_API_BASE}/scoreboard", json=mock_nfl_api_response)
+    with pytest.raises(requests.RequestException):
+        fetch_nfl_games()
