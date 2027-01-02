@@ -10,20 +10,23 @@ import os
 import subprocess
 import sys
 import threading
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from flask import Blueprint, jsonify, request
 
+from api import config_api
 from api.auth import login_required, validate_csrf_token
+from config.display_mode import VALID_MODES
 
 logger = logging.getLogger(__name__)
 
 display_bp = Blueprint("display", __name__)
 
-# Track active preview for cancellation
+# A single panel can only finish one preview or revert at a time.
 _active_timer = None
+_running = False
+_queued = None
 _timer_lock = threading.Lock()
-
-VALID_MODES = {"live", "test", "screensaver"}
 
 
 @display_bp.route("/api/display/preview", methods=["POST"])
@@ -51,18 +54,24 @@ def preview_display():
 
         revert_delay = min(max(int(data.get("revert_in", 60)), 30), 300)
 
-        # Build the display URL for this mode
-        if mode == "live":
-            url = "http://localhost:5001/display"
-        else:
-            url = f"http://localhost:5001/display?mode={mode}"
+        config = config_api.read_eink_config()
+        base = urlsplit(config.get("web_server_url", "http://localhost:5001/display"))
+        query = [
+            (key, value)
+            for key, value in parse_qsl(base.query, keep_blank_values=True)
+            if key not in VALID_MODES | {"mode"}
+        ]
+        live = base._replace(query=urlencode(query), fragment="").geturl()
+        if mode != "live":
+            query.append(("mode", mode))
+        url = base._replace(query=urlencode(query), fragment="").geturl()
 
         # Run eink_display.py as subprocess (non-blocking)
         project_dir = os.path.normpath(
             os.path.join(os.path.dirname(__file__), "..", "..")
         )
         display_script = os.path.join(project_dir, "src", "eink_display.py")
-        config_path = os.path.join(project_dir, "src", "eink_config.json")
+        config_path = os.path.abspath(config_api.EINK_CONFIG_PATH)
 
         cmd = [
             sys.executable,
@@ -76,15 +85,8 @@ def preview_display():
         ]
 
         logger.info(f"Starting display preview: mode={mode}, revert_in={revert_delay}s")
-        subprocess.Popen(
-            cmd,
-            cwd=project_dir,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-        # Schedule auto-revert
-        _schedule_revert(revert_delay, project_dir, display_script, config_path)
+        with _timer_lock:
+            _launch(cmd, project_dir, (revert_delay, [*cmd[:-1], live]))
 
         return jsonify({"status": "ok", "mode": mode, "revert_in": revert_delay})
 
@@ -93,37 +95,61 @@ def preview_display():
         return jsonify({"error": str(e)}), 500
 
 
-def _schedule_revert(delay, project_dir, display_script, config_path):
-    """Schedule a normal display refresh to revert the preview."""
+def _launch(cmd, project_dir, revert=None):
+    """Called under _timer_lock. Keep only the newest waiting preview."""
+    global _active_timer, _running, _queued
+    if _running:
+        _queued = (cmd, project_dir, revert)
+        return
+
+    process = subprocess.Popen(
+        cmd,
+        cwd=project_dir,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    _running = True
+    if _active_timer is not None:
+        _active_timer.cancel()
+        _active_timer = None
+
+    def finish():
+        global _running, _queued
+        if process.wait() != 0:
+            logger.warning("Display preview process failed")
+        with _timer_lock:
+            _running = False
+            if _queued:
+                pending, _queued = _queued, None
+                try:
+                    _launch(*pending)
+                    return
+                except OSError as error:
+                    logger.error("Could not launch queued preview: %s", error)
+            if revert:
+                delay, live = revert
+                _schedule_revert(delay, project_dir, live)
+
+    threading.Thread(target=finish, daemon=True).start()
+
+
+def _schedule_revert(delay, project_dir, command):
+    """Start the countdown after the preview finishes, under _timer_lock."""
     global _active_timer
 
-    with _timer_lock:
-        # Cancel any existing revert timer
-        if _active_timer is not None:
-            _active_timer.cancel()
-            logger.info("Cancelled previous revert timer")
-
-        def _run_revert():
-            logger.info("Reverting display to normal refresh")
-            cmd = [
-                sys.executable,
-                display_script,
-                "--once",
-                "--force",
-                "--config",
-                config_path,
-            ]
+    def revert():
+        global _active_timer
+        # cancel() cannot recall a callback that has already started.
+        with _timer_lock:
+            if _active_timer is not timer:
+                return
+            _active_timer = None
             try:
-                subprocess.Popen(
-                    cmd,
-                    cwd=project_dir,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            except Exception as e:
-                logger.error(f"Error reverting display: {e}")
+                _launch(command, project_dir)
+            except OSError as error:
+                logger.error("Error reverting display: %s", error)
 
-        _active_timer = threading.Timer(delay, _run_revert)
-        _active_timer.daemon = True
-        _active_timer.start()
-        logger.info(f"Revert scheduled in {delay}s")
+    timer = threading.Timer(delay, revert)
+    timer.daemon = True
+    _active_timer = timer
+    timer.start()

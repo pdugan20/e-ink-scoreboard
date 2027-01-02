@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -23,6 +24,7 @@ except ImportError:
     SYSTEMD_AVAILABLE = False
 
 # Import our modular display components
+from config.display_mode import display_mode
 from display.game_checker import GameChecker
 from display.refresh_controller import RefreshController
 from display.screenshot_controller import ScreenshotController
@@ -214,7 +216,8 @@ def main():
         if not controller.wait_for_server():
             sys.exit(1)
 
-        force_update = args.force
+        mode = display_mode(urlsplit(config["web_server_url"]).query)
+        force_update = args.force or mode != "live"
         success = controller.refresh_display(force_update=force_update)
         sys.exit(0 if success else 1)
     else:

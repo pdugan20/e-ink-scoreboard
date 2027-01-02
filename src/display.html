@@ -56,7 +56,7 @@
   </head>
 
   <body>
-    <div class="display" id="display">
+    <div class="display" id="display" data-mode="{{ mode }}">
       <div class="header" id="header">
         <div class="header-left">
           <img
@@ -75,16 +75,12 @@
     </div>
 
     <script type="module">
-      // Display-specific initialization - always use live data
       import './static/js/constants/mlb-logos.js';
       import './static/js/constants/mlb-secondary-logos.js';
       import './static/js/constants/mlb-colors.js';
       import { fetchLiveData, loadScreensaverData, loadTestData, loadMLBData } from './static/js/data.js';
-      import { updateCurrentTime } from './static/js/renderer.js';
 
-      // Check URL parameters for display mode
-      const urlParams = new URLSearchParams(window.location.search);
-      const mode = urlParams.get('mode');
+      const mode = document.getElementById('display').dataset.mode;
 
       // Initialize with live data, test data, or screensaver
       async function initDisplay() {
