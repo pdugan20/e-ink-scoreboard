@@ -282,7 +282,6 @@
             type="button"
             class="btn-restart"
             id="wifi-scan-btn"
-            onclick="scanWifiNetworks()"
           >
             Scan Networks
           </button>
@@ -359,68 +358,6 @@
           .catch(function () {
             document.getElementById('wifi-status').innerHTML =
               '<p class="setting-description">Could not load WiFi status</p>';
-          });
-      }
-
-      function scanWifiNetworks() {
-        var btn = document.getElementById('wifi-scan-btn');
-        btn.disabled = true;
-        btn.textContent = 'Scanning...';
-
-        var listDiv = document.getElementById('wifi-networks');
-        var listContent = document.getElementById('wifi-network-list');
-
-        fetch('/api/wifi/networks')
-          .then(function (r) {
-            return r.json();
-          })
-          .then(function (data) {
-            if (data.error) {
-              listContent.innerHTML =
-                '<p class="setting-description">' + data.error + '</p>';
-              listDiv.style.display = 'block';
-              return;
-            }
-            var html = '';
-            data.networks.forEach(function (net) {
-              var activeClass = net.active ? ' wifi-item-active' : '';
-              var signalBars =
-                net.signal >= 70 ? '|||' : net.signal >= 40 ? '||' : '|';
-              html +=
-                '<div class="wifi-item' +
-                activeClass +
-                '" onclick="showWifiDialog(\'' +
-                net.ssid.replace(/'/g, "\\'") +
-                '\')">' +
-                '<span class="wifi-ssid">' +
-                (net.active ? '<span class="status-dot active"></span> ' : '') +
-                net.ssid +
-                '</span>' +
-                '<span class="wifi-meta">' +
-                '<span class="wifi-signal">' +
-                signalBars +
-                ' ' +
-                net.signal +
-                '%</span>' +
-                '<span class="wifi-security">' +
-                net.security +
-                '</span>' +
-                '</span></div>';
-            });
-            if (!data.networks.length) {
-              html = '<p class="setting-description">No networks found</p>';
-            }
-            listContent.innerHTML = html;
-            listDiv.style.display = 'block';
-          })
-          .catch(function () {
-            listContent.innerHTML =
-              '<p class="setting-description">Scan failed</p>';
-            listDiv.style.display = 'block';
-          })
-          .finally(function () {
-            btn.disabled = false;
-            btn.textContent = 'Scan Networks';
           });
       }
 
@@ -804,6 +741,8 @@
     </script>
     <script type="module">
       import { setupAutosave } from '/static/js/settings-save.js';
+      import { setupWifiScan } from '/static/js/settings-wifi.js';
+      setupWifiScan(showWifiDialog);
       setupAutosave(document.getElementById('settings-form'), {{ csrf_token() | tojson }}, showToast);
     </script>
   </body>

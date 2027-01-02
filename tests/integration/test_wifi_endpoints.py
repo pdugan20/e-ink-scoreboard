@@ -242,3 +242,102 @@ class TestWifiConnect:
                 content_type="application/json",
             )
         assert response.status_code == 504
+
+
+def test_server_service_path_has_network_tools():
+    from pathlib import Path
+
+    service = Path("services/sports-server.service").read_text()
+    fallback = Path("scripts/setup-services.sh").read_text()
+    paths = [
+        line
+        for line in service.splitlines()
+        if line.startswith("Environment=") and "PATH=" in line
+    ]
+    assert len(paths) == 1
+    assert "/usr/bin" in paths[0].strip('"').split(":")
+    if "creating inline" in fallback:
+        assert paths[0].replace("{{VENV_PATH}}", "$VENV_PATH") in fallback
+
+
+@pytest.mark.parametrize(
+    "endpoint,failed",
+    [
+        ("status", "--version"),
+        ("status", "--active"),
+        ("networks", "rescan"),
+        ("networks", "list"),
+    ],
+)
+def test_nonzero_nmcli_is_not_an_empty_result(client, endpoint, failed):
+    import subprocess
+
+    def run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1 if failed in cmd else 0, "", "")
+
+    with patch("api.wifi_api.subprocess.run", side_effect=run):
+        response = client.get("/api/wifi/" + endpoint)
+    assert response.status_code == 503
+    assert response.json["error"]
+
+
+def test_escaped_network_labels_are_lossless(client):
+    import subprocess
+
+    def run(cmd, **kwargs):
+        output = ""
+        if "--active" in cmd:
+            output = " Field\\:Box\\\\2 :wlan0:802-11-wireless\n"
+        if "list" in cmd:
+            output = " Field\\:Box\\\\2 :82:WPA2:*\nCafé:65::\n"
+        return subprocess.CompletedProcess(cmd, 0, output, "")
+
+    with patch("api.wifi_api.subprocess.run", side_effect=run):
+        status = client.get("/api/wifi/status").json
+        first, second = client.get("/api/wifi/networks").json["networks"]
+    assert first == {
+        "ssid": " Field:Box\\2 ",
+        "signal": 82,
+        "security": "WPA2",
+        "active": True,
+    }
+    assert status["network"] == first["ssid"]
+    assert second["ssid"] == "Café"
+
+
+@pytest.mark.parametrize("ssid", ["Café", " Field ", "é" * 16, "雪の朝"])
+def test_connect_preserves_printable_network_label(client, ssid):
+    import subprocess
+
+    with patch(
+        "api.wifi_api.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, "", ""),
+    ) as run:
+        response = client.post("/api/wifi/connect", json={"ssid": ssid})
+    assert response.status_code == 200
+    assert response.json["ssid"] == ssid
+    assert run.call_args.args[0][-1] == ssid
+
+
+def test_network_limit_counts_utf8_bytes(client):
+    with patch("api.wifi_api.subprocess.run") as run:
+        assert (
+            client.post("/api/wifi/connect", json={"ssid": "é" * 17}).status_code == 400
+        )
+        run.assert_not_called()
+
+
+def test_busy_scan_can_return_clearly_labelled_cached_networks(client):
+    import subprocess
+
+    def run(cmd, **kwargs):
+        if "rescan" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "busy")
+        output = "Ballpark:81::\n" if "list" in cmd else ""
+        return subprocess.CompletedProcess(cmd, 0, output, "")
+
+    with patch("api.wifi_api.subprocess.run", side_effect=run):
+        response = client.get("/api/wifi/networks")
+    assert response.status_code == 200
+    assert response.json["networks"][0]["ssid"] == "Ballpark"
+    assert "cached" in response.json["warning"]
