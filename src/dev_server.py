@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-Development server with hot reloading for testing E-Ink Scoreboard
-Run with: python dev_server.py
-Then open: http://localhost:5000
+E-Ink Scoreboard Flask application.
+Run python src/dev_server.py for hot reload or add --production for Waitress.
 """
 
 import glob
@@ -50,6 +49,7 @@ app.register_blueprint(config_bp)
 app.register_blueprint(display_bp)
 app.register_blueprint(update_bp)
 app.register_blueprint(wifi_bp)
+setup_static_routes(app)
 
 # Make auth helpers available in templates
 app.jinja_env.globals["csrf_token"] = generate_csrf_token
@@ -251,6 +251,13 @@ def get_screensaver(league):
         return jsonify({"error": str(e)}), 500
 
 
+def production_server(port, *, host="0.0.0.0"):
+    """Keep the preview queue, settings ordering and update lock in one process."""
+    from waitress import create_server
+
+    return create_server(app, host=host, port=port, threads=4)
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -265,13 +272,12 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
-    # Setup static file routes
-    setup_static_routes(app)
-
     if args.production:
-        # Production mode: no debug, no hot-reload
-        print(f"\nE-Ink Scoreboard Server (production) on port {args.port}")
-        app.run(debug=False, port=args.port, host="0.0.0.0", use_reloader=False)
+        server = production_server(args.port)
+        logger.info(
+            "Serving scoreboard with Waitress on port %s", server.effective_port
+        )
+        server.run()
     else:
         # Development mode: debug + hot-reload
         # Initialize file timestamps
