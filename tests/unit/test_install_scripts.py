@@ -390,3 +390,58 @@ def test_retry_after_checkout_advanced_but_publication_failed(checkout, pi, tmp_
     assert "Boston Red Sox" in frontend.read_text()
     assert "// new default" in frontend.read_text()
     assert not git("for-each-ref", "refs/scoreboard/upgrade-base")
+
+
+def test_web_upgrade_verifies_before_restarting_and_leaves_server_to_api(
+    checkout, pi, tmp_path
+):
+    git, backend, frontend = checkout
+    git("commit", "--allow-empty", "-m", "next")
+    git("switch", "installed")
+    executable(
+        tmp_path / "scripts/verify-installation.sh", 'echo verify >> "$HOME/actions"'
+    )
+    result = pi("upgrade.sh", "--web", git("rev-parse", "main"))
+    assert result.returncode == 0, result.stderr
+    actions = (tmp_path / "actions").read_text().splitlines()
+    assert not any("tee " in line or "sudoers" in line for line in actions)
+    assert "systemctl restart sports-server.service" not in actions
+    assert actions.index("verify") < actions.index(
+        "systemctl restart sports-watchdog.service"
+    )
+    # systemd propagates an explicit server restart to its display dependent.
+    assert (
+        "Requires=sports-server.service"
+        in (ROOT / "services/sports-display.service").read_text()
+    )
+
+
+def test_web_upgrade_stops_if_main_changed_since_check(checkout, pi):
+    git, _, _ = checkout
+    git("commit", "--allow-empty", "-m", "next")
+    git("switch", "installed")
+    result = pi("upgrade.sh", "--web", "c" * 40)
+    assert result.returncode != 0
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main^")
+
+
+def test_service_file_changes_stop_web_update_before_checkout(checkout, pi, tmp_path):
+    git, _, _ = checkout
+    # Store just a test file upstream. No installed service file is touched.
+    git("add", "services/sports-display.service")
+    git("commit", "-m", "unit change")
+    git("switch", "installed")
+    result = pi("upgrade.sh", "--web", git("rev-parse", "main"))
+    assert result.returncode == 13
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main^")
+    assert not (tmp_path / "actions").exists()
+
+
+def test_web_retry_checks_units_since_running_version_not_only_checkout(checkout, pi):
+    git, _, _ = checkout
+    git("add", "services/sports-display.service")
+    git("commit", "-m", "unit change")
+    result = pi(
+        "upgrade.sh", "--web", git("rev-parse", "main"), git("rev-parse", "installed")
+    )
+    assert result.returncode == 13

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from api import update_api
+from api import auth, update_api
 from dev_server import app
 
 pytestmark = pytest.mark.integration
@@ -34,6 +34,7 @@ def repo(monkeypatch):
             return subprocess.CompletedProcess(args, 1, "", "unavailable")
         return subprocess.CompletedProcess(args, 0, output + "\n", "")
 
+    monkeypatch.setattr(update_api, "RUNNING_REVISION", CURRENT, raising=False)
     monkeypatch.setattr(update_api, "_git", Mock(side_effect=run))
     return outputs
 
@@ -94,3 +95,90 @@ def test_local_or_diverged_commits_are_neither_current_nor_upgradable(repo, coun
     response = app.test_client().get("/api/update/status")
     assert response.status_code == 409
     assert "update_available" not in response.json
+
+
+def test_checkout_alone_does_not_mean_the_web_service_updated(repo):
+    repo.update({"HEAD": LATEST, "rev-list": "0"})
+    response = app.test_client().get("/api/update/status?cached=true")
+    assert response.json["update_available"]
+    assert response.json["restart_pending"]
+    assert response.json["running_revision"] == CURRENT
+    assert response.json["current_revision"] == LATEST
+
+
+@pytest.fixture
+def updater(repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / "absent")
+    run = Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
+    monkeypatch.setattr(subprocess, "run", run)
+    return run
+
+
+def apply(target=LATEST):
+    return app.test_client().post("/api/update/apply", json={"target_revision": target})
+
+
+def test_no_restart_or_success_when_checkout_did_not_advance(updater):
+    result = apply()
+    assert result.status_code == 500
+    assert "error" in result.json
+    assert updater.call_count == 1
+
+
+def test_changed_update_target_requires_a_new_check(updater):
+    assert apply("c" * 40).status_code == 409
+    updater.assert_not_called()
+
+
+def test_no_update_is_not_a_successful_upgrade(repo, updater):
+    repo["origin/main"] = CURRENT
+    assert apply(CURRENT).status_code == 409
+    updater.assert_not_called()
+
+
+def test_restart_is_last_and_is_not_itself_proof_of_success(repo, updater):
+    def run(command, **kwargs):
+        if command[0] == "/bin/bash":
+            repo["HEAD"] = LATEST
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    updater.side_effect = run
+    response = apply()
+    assert response.status_code == 202
+    assert response.json["status"] == "restarting"
+    assert response.json["target_revision"] == LATEST
+    upgrade, restart = [call.args[0] for call in updater.call_args_list]
+    assert upgrade[-3:] == ["--web", LATEST, CURRENT]
+    assert restart[-2:] == ["restart", "sports-server.service"]
+
+
+def test_failed_verification_never_restarts_the_server(updater):
+    updater.return_value = subprocess.CompletedProcess([], 1, "", "failed")
+    result = apply()
+    assert result.status_code == 500
+    assert "error" in result.json
+    assert updater.call_count == 1
+
+
+def test_failed_server_restart_can_be_retried_without_another_commit(repo, updater):
+    repo.update({"HEAD": LATEST, "rev-list": "0"})
+    updater.side_effect = [
+        subprocess.CompletedProcess([], 0, "", ""),
+        subprocess.CompletedProcess([], 1, "", ""),
+    ]
+    assert apply().status_code == 500
+    assert updater.call_count == 2
+    assert (
+        app.test_client().get("/api/update/status?cached=true").json["restart_pending"]
+    )
+
+
+def test_second_web_upgrade_cannot_race_the_first(updater):
+    with update_api._upgrade_lock:
+        assert apply().status_code == 409
+    updater.assert_not_called()
+
+
+def test_missing_startup_version_is_an_error(repo, monkeypatch):
+    monkeypatch.setattr(update_api, "RUNNING_REVISION", None)
+    assert app.test_client().get("/api/update/status?cached=true").status_code == 503

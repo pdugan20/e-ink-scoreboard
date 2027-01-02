@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 from datetime import datetime
+from threading import Lock
 
 from flask import Blueprint, jsonify, request
 
@@ -44,6 +45,14 @@ def _revision(ref):
     return revision
 
 
+# Read once per server process. The checkout can change under a running server.
+try:
+    RUNNING_REVISION = _revision("HEAD")
+except (OSError, ValueError, subprocess.TimeoutExpired):
+    RUNNING_REVISION = None
+_upgrade_lock = Lock()
+
+
 def _commit_date(revision):
     result = _git("log", "-1", "--format=%ci", revision)
     if result.returncode:
@@ -58,6 +67,8 @@ def _commit_date(revision):
 @update_bp.route("/api/update/status", methods=["GET"])
 def update_status():
     """Use a single pair of revisions, even if the update timer fetches again."""
+    if RUNNING_REVISION is None:
+        return jsonify(error="Could not identify the running server version"), 503
     try:
         if request.args.get("cached") != "true":
             fetch = _git("fetch", "origin", "main:refs/remotes/origin/main")
@@ -77,7 +88,9 @@ def update_status():
         if behind.returncode or not count.isdecimal():
             raise ValueError("Could not compare revisions")
         return jsonify(
-            update_available=int(count) > 0,
+            update_available=int(count) > 0 or RUNNING_REVISION != current,
+            restart_pending=RUNNING_REVISION != current,
+            running_revision=RUNNING_REVISION,
             current_commit=current[:7],
             latest_commit=latest[:7],
             current_revision=current,
@@ -97,65 +110,67 @@ def update_status():
 @update_bp.route("/api/update/apply", methods=["POST"])
 @login_required
 def apply_update():
-    """Run the upgrade script to pull latest code and restart services."""
+    """Prepare the requested version before asking systemd to stop this server."""
+    if not validate_csrf_token():
+        return jsonify(error="Invalid CSRF token"), 403
+    if not os.path.isfile(UPGRADE_SCRIPT):
+        return jsonify(error="Upgrade script not found"), 404
+    if RUNNING_REVISION is None:
+        return jsonify(error="Could not identify the running server version"), 503
+    if not _upgrade_lock.acquire(blocking=False):
+        return jsonify(error="An update is already running"), 409
     try:
-        if not validate_csrf_token():
-            return jsonify({"error": "Invalid CSRF token"}), 403
+        target = _revision("refs/remotes/origin/main")
+        before = _revision("HEAD")
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict) or data.get("target_revision", target) != target:
+            return jsonify(error="Available version changed. Check again."), 409
+        if before == target == RUNNING_REVISION:
+            return jsonify(error="This version is already running"), 409
 
-        if not os.path.isfile(UPGRADE_SCRIPT):
-            return jsonify({"error": "Upgrade script not found"}), 404
-
-        # Capture current commit before upgrade
-        head_before = _git("rev-parse", "--short", "HEAD")
-        old_version = head_before.stdout.strip() if head_before.returncode == 0 else ""
-
-        logger.info("Starting software update from %s", old_version)
-
-        # Run upgrade script with extended timeout (deps + playwright can be slow)
-        # Ensure standard PATH is available (systemd services have minimal PATH)
         env = os.environ.copy()
         env["PATH"] = (
             "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:"
             + env.get("PATH", "")
         )
         result = subprocess.run(
-            ["/bin/bash", UPGRADE_SCRIPT],
+            ["/bin/bash", UPGRADE_SCRIPT, "--web", target, RUNNING_REVISION],
             capture_output=True,
             text=True,
             timeout=300,
             cwd=PROJECT_DIR,
             env=env,
         )
-
-        # Capture new commit after upgrade
-        head_after = _git("rev-parse", "--short", "HEAD")
-        new_version = head_after.stdout.strip() if head_after.returncode == 0 else ""
-
-        if result.returncode == 0:
-            logger.info("Software update complete: %s -> %s", old_version, new_version)
+        if result.returncode == 12:
+            return jsonify(error="Available version changed. Check again."), 409
+        if result.returncode == 13:
             return jsonify(
-                {
-                    "status": "ok",
-                    "output": result.stdout,
-                    "old_version": old_version,
-                    "new_version": new_version,
-                }
-            )
-        else:
-            logger.error("Upgrade script failed: %s", result.stderr)
-            return (
-                jsonify(
-                    {
-                        "status": "error",
-                        "output": result.stdout,
-                        "error": result.stderr or "Upgrade script failed",
-                    }
-                ),
-                500,
-            )
+                error="Run scripts/upgrade.sh on the Pi to update services"
+            ), 409
+        if result.returncode or _revision("HEAD") != target:
+            return jsonify(
+                error="Could not install and verify the requested version"
+            ), 500
 
+        # systemd may stop the entire unit during this call. Only a subsequent
+        # status response from the requested revision can confirm completion.
+        restart = subprocess.run(
+            ["/usr/bin/sudo", "/usr/bin/systemctl", "restart", "sports-server.service"],
+            capture_output=True,
+            timeout=60,
+        )
+        if restart.returncode:
+            return jsonify(error="Could not restart the web server"), 500
+        return jsonify(
+            status="restarting",
+            target_revision=target,
+            old_version=before[:7],
+            new_version=target[:7],
+        ), 202
     except subprocess.TimeoutExpired:
-        return jsonify({"error": "Upgrade timed out (5 min limit)"}), 504
-    except Exception as e:
-        logger.error("Error applying update: %s", e)
-        return jsonify({"error": str(e)}), 500
+        return jsonify(error="Update timed out"), 504
+    except (OSError, ValueError) as error:
+        logger.warning("Could not apply update: %s", error)
+        return jsonify(error="Could not verify or run the upgrade"), 503
+    finally:
+        _upgrade_lock.release()
