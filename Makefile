@@ -67,7 +67,9 @@ test-fast:
 	$(PYTEST) -m "not slow and not e2e"
 	npm run test
 
-test-python-coverage: test-python
+test-python-coverage:
+	$(PYTHON) -c 'from pathlib import Path; Path("coverage.xml").unlink(missing_ok=True)'
+	$(PYTEST)
 	$(PYTHON) tests/check_coverage.py
 
 test-coverage: test-python-coverage

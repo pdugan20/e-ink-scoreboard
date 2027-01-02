@@ -5,7 +5,10 @@ from xml.etree import ElementTree
 
 root = Path(__file__).resolve().parents[1]
 src = root / "src"
-report = ElementTree.parse(root / "coverage.xml")
+path = root / "coverage.xml"
+if not path.is_file():
+    raise SystemExit("pytest did not generate coverage.xml")
+report = ElementTree.parse(path)
 sources = {
     Path(item.text).resolve() for item in report.findall(".//source") if item.text
 }
