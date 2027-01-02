@@ -34,193 +34,27 @@ echo "E-Ink Scoreboard Configuration"
 echo "====================================="
 echo ""
 
-# Function to update JavaScript config
-update_js_config() {
-    local file="$1"
-    local key="$2"
-    local value="$3"
-
-    # Use Python to safely update JavaScript config with proper escaping
-    python3 -c """
-import re
-import sys
-
-file_path = sys.argv[1]
-key = sys.argv[2]
-value = sys.argv[3]
-
-with open(file_path, 'r') as f:
-    content = f.read()
-
-# Update the specific export line safely
-pattern = r'export const ' + re.escape(key) + r' = .*?;'
-replacement = 'export const ' + key + ' = ' + value + ';'
-content = re.sub(pattern, replacement, content, flags=re.DOTALL)
-
-with open(file_path, 'w') as f:
-    f.write(content)
-""" "$file" "$key" "$value"
-}
-
-# Function to update JSON config
-update_json_config() {
-    local key="$1"
-    local value="$2"
-    local value_type="${3:-string}"  # Default to string, can specify 'number'
-
-    python3 -c "
-import json
-with open('src/eink_config.json', 'r') as f:
-    config = json.load(f)
-
-# Set value based on type
-if '$value_type' == 'number':
-    config['$key'] = int('$value')
-else:
-    config['$key'] = '$value'
-
-with open('src/eink_config.json', 'w') as f:
-    json.dump(config, f, indent=2)
-"
-}
+# Use the same dependencies as the running scoreboard.
+python=python3
+if [ -x venv/bin/python ]; then
+    python=venv/bin/python
+elif [ -x "$HOME/.virtualenvs/pimoroni/bin/python" ]; then
+    python="$HOME/.virtualenvs/pimoroni/bin/python"
+fi
 
 echo " Choose your favorite MLB teams (will appear first when playing):"
 echo ""
-echo "American League:"
-echo " 1) None                          9) Mariners"
-echo " 2) Angels                       10) Orioles"
-echo " 3) Astros                       11) Rangers"
-echo " 4) Athletics                    12) Red Sox"
-echo " 5) Blue Jays                    13) Royals"
-echo " 6) Guardians                    14) Rays"
-echo " 7) White Sox                    15) Tigers"
-echo " 8) Twins                        16) Yankees"
-echo ""
-echo "National League:"
-echo "17) D-backs                      25) Marlins"
-echo "18) Braves                       26) Mets"
-echo "19) Cubs                         27) Phillies"
-echo "20) Reds                         28) Pirates"
-echo "21) Rockies                      29) Cardinals"
-echo "22) Dodgers                      30) Nationals"
-echo "23) Giants"
-echo "24) Brewers"
-echo ""
+echo " 1) None"
+PYTHONPATH=src "$python" - <<'PYSETUP'
+from api.config_api import TEAM_NAMES
 
+for number, name in enumerate(TEAM_NAMES, start=2):
+    if number in (2, 17):
+        print("American League" if number == 2 else "National League")
+    print(f"{number:2}) {name}")
+PYSETUP
+echo ""
 read -p "Enter choices separated by commas (e.g., 2,16,22 or 1 for none): " team_choices
-
-# Function to map number to team name (for JS config) - using full MLB API names
-get_team_name() {
-    case $1 in
-        1) echo "null" ;;
-        2) echo "'Los Angeles Angels'" ;;
-        3) echo "'Houston Astros'" ;;
-        4) echo "'Athletics'" ;;
-        5) echo "'Toronto Blue Jays'" ;;
-        6) echo "'Cleveland Guardians'" ;;
-        7) echo "'Chicago White Sox'" ;;
-        8) echo "'Minnesota Twins'" ;;
-        9) echo "'Seattle Mariners'" ;;
-        10) echo "'Baltimore Orioles'" ;;
-        11) echo "'Texas Rangers'" ;;
-        12) echo "'Boston Red Sox'" ;;
-        13) echo "'Kansas City Royals'" ;;
-        14) echo "'Tampa Bay Rays'" ;;
-        15) echo "'Detroit Tigers'" ;;
-        16) echo "'New York Yankees'" ;;
-        17) echo "'Arizona Diamondbacks'" ;;
-        18) echo "'Atlanta Braves'" ;;
-        19) echo "'Chicago Cubs'" ;;
-        20) echo "'Cincinnati Reds'" ;;
-        21) echo "'Colorado Rockies'" ;;
-        22) echo "'Los Angeles Dodgers'" ;;
-        23) echo "'San Francisco Giants'" ;;
-        24) echo "'Milwaukee Brewers'" ;;
-        25) echo "'Miami Marlins'" ;;
-        26) echo "'New York Mets'" ;;
-        27) echo "'Philadelphia Phillies'" ;;
-        28) echo "'Pittsburgh Pirates'" ;;
-        29) echo "'St. Louis Cardinals'" ;;
-        30) echo "'Washington Nationals'" ;;
-        *) echo "null" ;;
-    esac
-}
-
-# Function to map number to readable team name (for display)
-get_readable_team_name() {
-    case $1 in
-        1) echo "" ;;
-        2) echo "Los Angeles Angels" ;;
-        3) echo "Houston Astros" ;;
-        4) echo "Athletics" ;;
-        5) echo "Toronto Blue Jays" ;;
-        6) echo "Cleveland Guardians" ;;
-        7) echo "Chicago White Sox" ;;
-        8) echo "Minnesota Twins" ;;
-        9) echo "Seattle Mariners" ;;
-        10) echo "Baltimore Orioles" ;;
-        11) echo "Texas Rangers" ;;
-        12) echo "Boston Red Sox" ;;
-        13) echo "Kansas City Royals" ;;
-        14) echo "Tampa Bay Rays" ;;
-        15) echo "Detroit Tigers" ;;
-        16) echo "New York Yankees" ;;
-        17) echo "Arizona Diamondbacks" ;;
-        18) echo "Atlanta Braves" ;;
-        19) echo "Chicago Cubs" ;;
-        20) echo "Cincinnati Reds" ;;
-        21) echo "Colorado Rockies" ;;
-        22) echo "Los Angeles Dodgers" ;;
-        23) echo "San Francisco Giants" ;;
-        24) echo "Milwaukee Brewers" ;;
-        25) echo "Miami Marlins" ;;
-        26) echo "New York Mets" ;;
-        27) echo "Philadelphia Phillies" ;;
-        28) echo "Pittsburgh Pirates" ;;
-        29) echo "St. Louis Cardinals" ;;
-        30) echo "Washington Nationals" ;;
-        *) echo "" ;;
-    esac
-}
-
-# Process multiple team selections
-favorite_teams_array=()
-readable_teams_array=()
-IFS=',' read -ra CHOICES <<< "$team_choices"
-
-for choice in "${CHOICES[@]}"; do
-    # Trim whitespace
-    choice=$(echo "$choice" | xargs)
-    team_name=$(get_team_name "$choice")
-    readable_name=$(get_readable_team_name "$choice")
-    if [ "$team_name" != "null" ] && [ "$readable_name" != "" ]; then
-        favorite_teams_array+=("$team_name")
-        readable_teams_array+=("$readable_name")
-    fi
-done
-
-if [ ${#favorite_teams_array[@]} -gt 0 ]; then
-    # Join array elements with commas for JS config
-    favorite_teams_str=$(printf "%s," "${favorite_teams_array[@]}")
-    favorite_teams_str="[${favorite_teams_str%,}]"  # Remove trailing comma and wrap in brackets
-
-    # Create readable display text
-    if [ ${#readable_teams_array[@]} -eq 1 ]; then
-        readable_display="${readable_teams_array[0]}"
-    elif [ ${#readable_teams_array[@]} -eq 2 ]; then
-        readable_display="${readable_teams_array[0]} and ${readable_teams_array[1]}"
-    else
-        # Join all but last with commas, then add "and" before the last
-        readable_display=$(printf "%s, " "${readable_teams_array[@]:0:$((${#readable_teams_array[@]}-1))}")
-        readable_display="${readable_display%, } and ${readable_teams_array[-1]}"
-    fi
-
-    echo "[SUCCESS] Set favorite teams: $readable_display"
-    update_js_config "src/static/js/config.js" "favoriteTeams" "{ mlb: $favorite_teams_str, nfl: null, cfb: null }"
-else
-    echo "[SUCCESS] No favorite teams selected"
-    update_js_config "src/static/js/config.js" "favoriteTeams" "{ mlb: null, nfl: null, cfb: null }"
-fi
 
 echo ""
 echo " Choose your timezone:"
@@ -233,25 +67,9 @@ echo ""
 
 read -p "Enter choice (1-8): " tz_choice
 
-case $tz_choice in
-    1) timezone="TIMEZONES.EASTERN"; timezone_display="US/Eastern" ;;
-    2) timezone="TIMEZONES.CENTRAL"; timezone_display="US/Central" ;;
-    3) timezone="TIMEZONES.ARIZONA"; timezone_display="US/Arizona" ;;
-    4) timezone="TIMEZONES.HAWAII"; timezone_display="US/Hawaii" ;;
-    5) timezone="TIMEZONES.MOUNTAIN"; timezone_display="US/Mountain" ;;
-    6) timezone="TIMEZONES.PACIFIC"; timezone_display="US/Pacific" ;;
-    7) timezone="'America/Toronto'"; timezone_display="Canada/Eastern" ;;
-    8)
-        echo ""
-        read -p "Enter timezone (e.g., Europe/London): " custom_tz
-        timezone="'$custom_tz'"
-        timezone_display="$custom_tz"
-        ;;
-    *) echo "Invalid choice, using US/Eastern"; timezone="TIMEZONES.EASTERN"; timezone_display="US/Eastern" ;;
-esac
-
-echo "[SUCCESS] Set timezone: $timezone_display"
-update_js_config "src/static/js/config.js" "displayTimezone" "$timezone"
+if [ "$tz_choice" = "8" ]; then
+    read -p "Enter timezone (e.g., Europe/London): " custom_tz
+fi
 
 echo ""
 echo " Choose refresh interval:"
@@ -263,16 +81,6 @@ echo ""
 
 read -p "Enter choice (1-3): " interval_choice
 
-case $interval_choice in
-    1) interval=360 ;;
-    2) interval=900 ;;
-    3) interval=1800 ;;
-    *) echo "Invalid choice, using 6 minutes"; interval=360 ;;
-esac
-
-echo "[SUCCESS] Set refresh interval: $interval seconds"
-update_json_config "refresh_interval" "$interval" "number"
-
 echo ""
 echo " Choose display theme:"
 echo ""
@@ -283,36 +91,49 @@ echo ""
 
 read -p "Enter choice (1-3): " theme_choice
 
-case $theme_choice in
-    1) theme="THEMES.DEFAULT"; theme_display="Default" ;;
-    2) theme="THEMES.TEAM_COLORS"; theme_display="Team Colors" ;;
-    3) theme="THEMES.MLB_SCOREBOARD"; theme_display="MLB Scoreboard" ;;
-    *) echo "Invalid choice, using default"; theme="THEMES.DEFAULT"; theme_display="Default" ;;
-esac
-
-echo "[SUCCESS] Set theme: $theme_display"
-update_js_config "src/static/js/config.js" "currentTheme" "$theme"
-
 echo ""
 echo " Enable team news screensaver?"
 echo ""
 echo "When no games are scheduled, the display can show news articles"
 echo "from your favorite team instead of a blank 'no games' message."
 echo ""
-echo " 1) Yes - Show team news when no games (recommended)"
+echo " 1) Yes - Enable team news and keep any postgame setting"
 echo " 2) No - Show standard 'no games scheduled' message"
 echo ""
 
 read -p "Enter choice (1-2): " screensaver_choice
 
-case $screensaver_choice in
-    1) screensaver_enabled="true"; screensaver_display="Enabled" ;;
-    2) screensaver_enabled="false"; screensaver_display="Disabled" ;;
-    *) echo "Invalid choice, enabling screensaver"; screensaver_enabled="true"; screensaver_display="Enabled" ;;
-esac
+# Apply the entire selection in one transaction. Leave all existing
+# settings alone when input stops midway or a choice is invalid.
+PYTHONPATH=src "$python" - "$team_choices" "$tz_choice" "${custom_tz:-}" \
+    "$interval_choice" "$theme_choice" "$screensaver_choice" <<'PYSETUP'
+import sys
+from api.config_api import TEAM_NAMES, save_settings, validate_config
 
-echo "[SUCCESS] Set screensaver: $screensaver_display"
-update_js_config "src/static/js/config.js" "FEATURE_FLAGS" "{ SHOW_STANDINGS: false, EINK_OPTIMIZED_CONTRAST: true, SHOW_SCREENSAVER: $screensaver_enabled }"
+choices, zone, custom, interval, theme, screensaver = sys.argv[1:]
+teams = {str(i): name for i, name in enumerate(TEAM_NAMES, start=2)}
+zones = {
+    "1": "America/New_York", "2": "America/Chicago", "3": "America/Phoenix",
+    "4": "Pacific/Honolulu", "5": "America/Denver", "6": "America/Los_Angeles",
+    "7": "America/Toronto", "8": custom,
+}
+try:
+    favorites = [] if choices.strip() in ("", "1") else [teams[n.strip()] for n in choices.split(",")]
+    changes = {
+        "favorite_teams": favorites,
+        "timezone": zones[zone or "1"],
+        "refresh_interval": {"1": 360, "2": 900, "3": 1800}[interval or "1"],
+        "theme": {"1": "default", "2": "team_colors", "3": "mlb_scoreboard"}[theme or "1"],
+        "show_screensaver": {"1": True, "2": False}[screensaver or "1"],
+    }
+except KeyError as error:
+    sys.exit(f"Invalid choice {error}. Settings were left unchanged.")
+errors = validate_config(changes)
+if errors:
+    sys.exit("\n".join(errors))
+save_settings(changes)
+print("[SUCCESS] Saved scoreboard settings")
+PYSETUP
 
 echo ""
 echo " Set admin password for the web settings panel?"
@@ -387,7 +208,7 @@ echo " Configuration complete!"
 echo ""
 echo "Your settings have been applied to:"
 echo "- src/static/js/config.js (theme, timezone, favorite team, screensaver)"
-echo "- src/eink_config.json (refresh interval)"
+echo "- src/eink_config.json (refresh interval and screensaver)"
 echo ""
 echo "Next steps:"
 echo "1. Test display: python src/eink_display.py --once"
