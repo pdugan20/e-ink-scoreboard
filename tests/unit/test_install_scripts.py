@@ -52,6 +52,7 @@ done
     venv = tmp_path / ".virtualenvs/pimoroni/bin"
     executable(venv / "python", 'if [[ "$*" == *"import inky"* ]]; then exit 1; fi')
     (venv / "activate").touch()
+    shutil.copy(ROOT / "requirements-browser.txt", tmp_path)
     (tmp_path / "cron").touch()
     (tmp_path / "cpuinfo").write_text("Raspberry Pi")
     (tmp_path / "inky").mkdir()
@@ -236,7 +237,12 @@ def checkout(pi, tmp_path):
     shutil.copy(ROOT / "src/eink_config.json", backend)
     executable(tmp_path / "bin/git", f'exec "{shutil.which("git")}" "$@"')
     executable(
-        tmp_path / ".virtualenvs/pimoroni/bin/python", f'exec "{sys.executable}" "$@"'
+        tmp_path / ".virtualenvs/pimoroni/bin/python",
+        f'''if [[ "$1" == "-c" ]]; then exit 0; fi
+if [[ "$1" == "-m" && ("$2" == "playwright" || "$2" == "pip") ]]; then
+    tool=$2; shift 2; exec "$tool" "$@"
+fi
+exec "{sys.executable}" "$@"''',
     )
 
     def git(*args):
@@ -457,3 +463,80 @@ def test_web_update_cannot_confirm_modified_application_code(checkout, pi, tmp_p
     assert result.returncode == 14
     assert source.read_text() == "// local edit"
     assert git("rev-parse", "HEAD") == git("rev-parse", "main^")
+
+
+@pytest.mark.parametrize("mode", ["install", "upgrade", "web", "failed", "changed"])
+def test_uses_only_headless_shell_and_private_downloads(pi, tmp_path, mode):
+    (tmp_path / "requirements-browser.txt").write_text("playwright==9.9.9\n")
+    executable(
+        tmp_path / ".virtualenvs/pimoroni/bin/python",
+        """
+if [[ "$1" == -m && "$2" == playwright ]]; then
+    shift 2
+    exec playwright "$@"
+fi
+if [[ "$1" == -m && "$2" == pip ]]; then
+    shift 2
+    exec pip "$@"
+fi
+if [[ "$*" == *"importlib.metadata"* ]]; then
+    test ! -f "$HOME/changed"
+elif [[ "$*" == *"chromium.launch"* ]]; then
+    test -f "$HOME/installed"
+fi
+""",
+    )
+    executable(
+        tmp_path / "bin/playwright",
+        """
+echo "$*|$TMPDIR" >> "$HOME/browser"
+if [ "$1" = install ]; then
+    test ! -f "$HOME/fail"
+    test -d "$TMPDIR"
+    echo ok > "$HOME/installed"
+fi
+""",
+    )
+    executable(tmp_path / "bin/pip", 'echo "$*" >> "$HOME/packages"')
+    if mode in {"changed", "failed"}:
+        (tmp_path / "changed").touch()
+    if mode == "failed":
+        (tmp_path / "fail").touch()
+    args = {
+        "install": ("install.sh", "--skip-update"),
+        "upgrade": ("upgrade.sh",),
+    }.get(mode, ("upgrade.sh", "--web", ""))
+    result = pi(*args)
+    calls = (tmp_path / "browser").read_text().splitlines()
+    downloads = []
+    for entry in calls:
+        operation, work = entry.split("|")
+        if operation == "install-deps chromium":
+            assert mode in ("install", "upgrade")
+            continue
+        assert operation == "install --only-shell chromium"
+        assert Path(work).is_relative_to(tmp_path) and not Path(work).exists()
+        downloads.append(work)
+    assert downloads and (tmp_path / "inky/untouched").exists()
+    assert not list(tmp_path.glob(".scoreboard-browser.*"))
+    packages = (tmp_path / "packages").read_text()
+    if mode in {"changed", "failed"}:
+        assert "--target" in packages
+    if mode == "failed":
+        assert result.returncode and "-r requirements.txt" not in packages
+        assert "Upgrade complete" not in result.stdout
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "installed").is_file()
+
+
+@pytest.mark.parametrize("web", [True, False])
+def test_missing_node_runtime_library_requires_local_upgrade(pi, tmp_path, web):
+    executable(tmp_path / "bin/dpkg-query", "exit 1")
+    result = pi("upgrade.sh", *(("--web", "") if web else ()))
+    if web:
+        assert result.returncode != 0 and "libatomic1" in result.stderr
+        assert not (tmp_path / "actions").exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert "apt-get install -y libatomic1" in (tmp_path / "actions").read_text()

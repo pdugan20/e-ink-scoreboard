@@ -75,7 +75,7 @@ ls -la /tmp/test.png
 python3 -c "from playwright.sync_api import sync_playwright; print('Playwright OK')"
 
 # Reinstall Playwright if needed
-./venv/bin/playwright install chromium
+PYTHON=./venv/bin/python bash scripts/install-browser.sh
 ```
 
 ## SPI/Display Issues

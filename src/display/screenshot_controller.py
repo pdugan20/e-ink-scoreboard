@@ -120,7 +120,7 @@ class ScreenshotController:
         except ImportError as e:
             logger.error(f"Playwright not available: {e}")
             logger.error(
-                "Please install Playwright: pip install playwright && playwright install chromium"
+                "Install requirements-browser.txt, then run bash scripts/install-browser.sh"
             )
             log_after_screenshot(logger, False)
             return False

@@ -202,3 +202,11 @@ def test_timeout_stops_just_the_upgrade_process_group_before_unlock(
     assert launch.call_args.kwargs["start_new_session"]
     assert process.wait.call_count == 2
     assert not update_api._upgrade_lock.locked()
+
+
+def test_browser_system_dependency_needs_local_setup(updater):
+    updater.return_value = subprocess.CompletedProcess([], 15)
+    result = apply()
+    assert result.status_code == 409
+    assert "scripts/upgrade.sh" in result.json["error"]
+    assert updater.call_count == 1
