@@ -49,7 +49,7 @@ python=python3
 if [ -x "$VENV_PATH/bin/python" ]; then
     python="$VENV_PATH/bin/python"
 fi
-PYTHONPATH=src "$python" "$SCRIPT_DIR/upgrade_checkout.py" "$TARGET"
+PYTHONPATH=src "$python" -m config.upgrade_checkout "$TARGET"
 AFTER=$(git rev-parse HEAD)
 
 if [ "$BEFORE" = "$AFTER" ]; then

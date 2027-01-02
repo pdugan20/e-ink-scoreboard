@@ -234,8 +234,6 @@ def checkout(pi, tmp_path):
     backend = tmp_path / "src/eink_config.json"
     frontend = tmp_path / "src/static/js/config.js"
     shutil.copy(ROOT / "src/eink_config.json", backend)
-    for script in (ROOT / "scripts").glob("upgrade*.py"):
-        shutil.copy(script, tmp_path / "scripts")
     executable(tmp_path / "bin/git", f'exec "{shutil.which("git")}" "$@"')
     executable(
         tmp_path / ".virtualenvs/pimoroni/bin/python", f'exec "{sys.executable}" "$@"'
