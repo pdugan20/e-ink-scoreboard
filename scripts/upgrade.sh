@@ -151,7 +151,7 @@ echo ""
 echo "[Step 5/5] Verifying installation..."
 echo ""
 
-"$SCRIPT_DIR/verify-installation.sh" --quick || true
+"$SCRIPT_DIR/verify-installation.sh" --quick
 
 echo ""
 echo "[SUCCESS] Upgrade complete!"

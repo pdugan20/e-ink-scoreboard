@@ -210,17 +210,10 @@ fi
 # Check config.js
 JS_CONFIG="$PROJECT_DIR/src/static/js/config.js"
 if [ -f "$JS_CONFIG" ]; then
-    check_pass "config.js exists"
-    # Basic syntax check -- look for expected exports
-    if grep -q "export const FEATURE_FLAGS" "$JS_CONFIG" 2>/dev/null; then
-        check_pass "config.js contains FEATURE_FLAGS export"
+    if "$PYTHON" "$PROJECT_DIR/src/config/check_frontend.py" "$JS_CONFIG"; then
+        check_pass "config.js has valid module syntax and required exports"
     else
-        check_warn "config.js missing FEATURE_FLAGS export"
-    fi
-    if grep -q "export const favoriteTeams" "$JS_CONFIG" 2>/dev/null; then
-        check_pass "config.js contains favoriteTeams export"
-    else
-        check_warn "config.js missing favoriteTeams export"
+        check_fail "config.js syntax or export check failed"
     fi
 else
     check_fail "config.js not found"

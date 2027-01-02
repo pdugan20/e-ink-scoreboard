@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,7 @@ done
         ]:
             content = content.replace(base, str(tmp_path) + base)
         (scripts / source.name).write_text(content)
+    (scripts / "verify-installation.sh").rename(scripts / "verify-real.sh")
     executable(scripts / "verify-installation.sh", "exit 0")
 
     def run(script, *args, cwd=tmp_path, tmpdir=tmp_path):
@@ -89,6 +91,7 @@ def test_existing_inky_checkout_survives(pi, tmp_path, script):
     result = pi(script, "--all" if script == "uninstall.sh" else "--skip-update")
     if script == "install.sh":
         assert "Failed to clone" in result.stdout, result.stderr
+        assert result.returncode != 0
     else:
         assert result.returncode == 0, result.stderr
     assert (tmp_path / "inky/untouched").read_text() == "local edits"
@@ -142,3 +145,71 @@ def test_installer_cleans_private_checkout_from_another_directory(pi, tmp_path):
     assert "Inky library installed" in result.stdout, result.stderr
     assert result.returncode == 0, result.stderr
     assert not list((cwd / "temp").iterdir())
+
+
+@pytest.mark.parametrize("script", ["install.sh", "upgrade.sh"])
+def test_verification_failure_stops_setup(pi, tmp_path, script):
+    executable(
+        tmp_path / "scripts/verify-installation.sh", 'echo "fatal verification"; exit 1'
+    )
+    executable(tmp_path / ".virtualenvs/pimoroni/bin/python", "exit 0")
+    result = pi(script, "--skip-update")
+    assert "fatal verification" in result.stdout, result.stderr
+    assert result.returncode != 0
+    assert "Upgrade complete" not in result.stdout
+    assert "Next steps" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("change", "valid"),
+    [
+        ("{", False),
+        ("<<<<<<< local\n=======\n>>>>>>> main", False),
+        ("missing export", False),
+        ("commented export", False),
+        ("missing theme", False),
+        ("throw new Error();", True),
+        ("", True),
+    ],
+)
+def test_verify_checks_module_syntax_and_exports_without_system_node(
+    pi, tmp_path, change, valid
+):
+    for path in (
+        "dev_server.py",
+        "eink_display.py",
+        "display.html",
+        "api/scores_api.py",
+        "display/screenshot_controller.py",
+        "display/game_checker.py",
+        "watchdog_monitor.py",
+        "eink_config.json",
+    ):
+        target = tmp_path / "src" / path
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_text("{}")
+    (tmp_path / "dev").mkdir()
+    (tmp_path / "dev/spidev0.0").touch()
+    shutil.copytree(ROOT / "src/config", tmp_path / "src/config")
+    executable(
+        tmp_path / ".virtualenvs/pimoroni/bin/python",
+        f'if [[ "$1" != -c ]]; then exec "{sys.executable}" "$@"; fi',
+    )
+    config = tmp_path / "src/static/js/config.js"
+    shutil.copytree(ROOT / "src/static/js", config.parent)
+    source = (ROOT / "src/static/js/config.js").read_text()
+    if change == "missing export":
+        source = source.replace("export const favoriteTeams", "const favoriteTeams")
+    elif change == "missing theme":
+        source = source.replace("export const THEMES", "const THEMES")
+    elif change == "commented export":
+        source = source.replace(
+            "export const favoriteTeams", "/*\nexport const favoriteTeams"
+        ).replace("// Timezone constants", "*/")
+    else:
+        source += change
+    config.write_text(source)
+    result = pi("verify-real.sh", "--quick")
+    assert (result.returncode == 0) == valid, result.stdout + result.stderr
+    if not valid:
+        assert "[FAIL] config.js" in result.stdout
