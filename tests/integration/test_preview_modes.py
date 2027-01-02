@@ -69,10 +69,19 @@ def previews(tmp_path, monkeypatch):
         return handle
 
     monkeypatch.setattr(display_api, "_active_timer", None)
+    monkeypatch.setattr(display_api, "_queued", None)
+    monkeypatch.setattr(display_api, "_running", False)
+
+    def complete(target, **kwargs):
+        return Mock(start=target)
+
     with (
+        patch.object(display_api, "_timer_lock", display_api.threading.RLock()),
+        patch.object(display_api.threading, "Thread", side_effect=complete),
         patch.object(display_api.threading, "Timer", side_effect=timer),
         patch.object(display_api.subprocess, "Popen") as launch,
     ):
+        launch.return_value.wait.return_value = 0
         yield app.test_client(), timers, launch, config
 
 
@@ -106,3 +115,37 @@ def test_preview_and_revert_use_the_configured_server(previews):
             args[args.index("--url") + 1]
             == "http://localhost:5120/display?size=small" + extra
         )
+
+
+def test_new_preview_waits_for_the_running_one_and_replaces_older_queued_jobs(previews):
+    client, timers, launch, _ = previews
+    completions = []
+
+    def delayed_thread(target, **kwargs):
+        completions.append(target)
+        return Mock()
+
+    with patch.object(display_api.threading, "Thread", side_effect=delayed_thread):
+        for mode in ("test", "live", "screensaver"):
+            assert (
+                client.post("/api/display/preview", json={"mode": mode}).status_code
+                == 200
+            )
+        assert launch.call_count == 1
+        assert not timers
+        completions.pop(0)()
+        assert launch.call_count == 2
+        assert launch.call_args.args[0][-1].endswith("mode=screensaver")
+        completions.pop(0)()
+        assert len(timers) == 1
+        timers[0].fire()
+        assert launch.call_count == 3
+        assert (
+            client.post("/api/display/preview", json={"mode": "test"}).status_code
+            == 200
+        )
+        assert launch.call_count == 3
+        completions.pop(0)()
+        assert launch.call_args.args[0][-1].endswith("mode=test")
+        completions.pop(0)()
+        assert len(timers) == 2

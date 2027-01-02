@@ -22,8 +22,10 @@ logger = logging.getLogger(__name__)
 
 display_bp = Blueprint("display", __name__)
 
-# Track active preview for cancellation
+# A single panel can only finish one preview or revert at a time.
 _active_timer = None
+_running = False
+_queued = None
 _timer_lock = threading.Lock()
 
 
@@ -84,8 +86,7 @@ def preview_display():
 
         logger.info(f"Starting display preview: mode={mode}, revert_in={revert_delay}s")
         with _timer_lock:
-            _launch(cmd, project_dir)
-            _schedule_revert(revert_delay, project_dir, [*cmd[:-1], live])
+            _launch(cmd, project_dir, (revert_delay, [*cmd[:-1], live]))
 
         return jsonify({"status": "ok", "mode": mode, "revert_in": revert_delay})
 
@@ -94,20 +95,47 @@ def preview_display():
         return jsonify({"error": str(e)}), 500
 
 
-def _launch(cmd, project_dir):
-    subprocess.Popen(
+def _launch(cmd, project_dir, revert=None):
+    """Called under _timer_lock. Keep only the newest waiting preview."""
+    global _active_timer, _running, _queued
+    if _running:
+        _queued = (cmd, project_dir, revert)
+        return
+
+    process = subprocess.Popen(
         cmd,
         cwd=project_dir,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    _running = True
+    if _active_timer is not None:
+        _active_timer.cancel()
+        _active_timer = None
+
+    def finish():
+        global _running, _queued
+        if process.wait() != 0:
+            logger.warning("Display preview process failed")
+        with _timer_lock:
+            _running = False
+            if _queued:
+                pending, _queued = _queued, None
+                try:
+                    _launch(*pending)
+                    return
+                except OSError as error:
+                    logger.error("Could not launch queued preview: %s", error)
+            if revert:
+                delay, live = revert
+                _schedule_revert(delay, project_dir, live)
+
+    threading.Thread(target=finish, daemon=True).start()
 
 
 def _schedule_revert(delay, project_dir, command):
-    """Replace the current timer while the preview launch lock is held."""
+    """Start the countdown after the preview finishes, under _timer_lock."""
     global _active_timer
-    if _active_timer is not None:
-        _active_timer.cancel()
 
     def revert():
         global _active_timer
