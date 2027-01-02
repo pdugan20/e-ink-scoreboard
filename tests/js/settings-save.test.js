@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setupAutosave } from '@/settings-save.js';
+
+const ok = { ok: true, json: async () => ({ status: 'ok' }) };
+let toast, stop;
+function select(value) {
+  const control = document.querySelector('select');
+  control.value = value;
+  control.dispatchEvent(new Event('change', { bubbles: true }));
+}
+const request = (n) => fetch.mock.calls[n][1];
+
+beforeEach(() => {
+  document.body.innerHTML = `<form id="settings-form">
+    <select name="timezone"><option>America/Denver</option><option>America/Chicago</option></select>
+    <input type="checkbox" name="favorite_teams" value="San Diego Padres" checked />
+    <input type="checkbox" name="eink_optimized_contrast" />
+  </form>`;
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(ok));
+  toast = vi.fn();
+  stop = setupAutosave(document.querySelector('form'), '', toast);
+});
+
+afterEach(() => {
+  stop();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('sends only changed fields and handles an empty team list', async () => {
+  document.querySelector('[name=favorite_teams]').click();
+  document.querySelector('[name=eink_optimized_contrast]').click();
+  await vi.advanceTimersByTimeAsync(301);
+  expect(JSON.parse(request(0).body)).toEqual({
+    favorite_teams: [],
+    eink_optimized_contrast: true,
+  });
+});
+
+it('orders autosaves and drops stale success messages', async () => {
+  let finish;
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  select('America/Denver');
+  await vi.advanceTimersByTimeAsync(301);
+  select('America/Chicago');
+  await vi.advanceTimersByTimeAsync(301);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  finish(ok);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(JSON.parse(request(1).body)).toEqual({ timezone: 'America/Chicago' });
+  expect(toast).toHaveBeenCalledTimes(1);
+});
+
+it('flushes pending edits as a keepalive request on pagehide', async () => {
+  select('America/Chicago');
+  window.dispatchEvent(new Event('pagehide'));
+  expect(request(0).keepalive).toBe(true);
+  expect(JSON.parse(request(0).body)).toEqual({ timezone: 'America/Chicago' });
+  await vi.advanceTimersByTimeAsync(301);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('preserves an earlier pending field while leaving the page', async () => {
+  fetch.mockImplementationOnce(() => new Promise(() => {}));
+  document.querySelector('[name=favorite_teams]').click();
+  await vi.advanceTimersByTimeAsync(301);
+  select('America/Chicago');
+  window.dispatchEvent(new Event('pagehide'));
+  expect(JSON.parse(request(1).body)).toEqual({
+    favorite_teams: [],
+    timezone: 'America/Chicago',
+  });
+  const edit = (n) => request(n).headers['X-Settings-Edit'];
+  expect(edit(1)).toEqual(edit(0).replace('/1', '/2'));
+});

@@ -436,3 +436,31 @@ def test_conflicting_screensaver_fields_cannot_report_success(client):
         )
     assert response.status_code == 400
     restart.assert_not_called()
+
+
+def test_custom_settings_remain_selected_on_the_page(client):
+    with patch.object(config_api, "_restart_display_service", return_value=True):
+        client.post(
+            "/api/config", json={"timezone": "Europe/London", "refresh_interval": 120}
+        )
+    html = client.get("/settings").get_data(as_text=True)
+    assert 'value="Europe/London" selected' in html
+    assert 'value="120" selected' in html
+
+
+def test_older_request_cannot_undo_a_page_exit_save(client):
+    from uuid import uuid4
+
+    page = uuid4().hex
+    with patch.object(
+        config_api, "_restart_display_service", return_value=True
+    ) as restart:
+        for revision, interval in [(2, 120), (1, 900)]:
+            response = client.post(
+                "/api/config",
+                json={"refresh_interval": interval},
+                headers={"X-Settings-Edit": f"{page}/{revision}"},
+            )
+            assert response.status_code == 200
+    assert client.get("/api/config").json["refresh_interval"] == 120
+    restart.assert_called_once()
