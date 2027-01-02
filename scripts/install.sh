@@ -320,9 +320,14 @@ fi
 # Run verification
 echo "Running installation verification..."
 echo ""
-"$SCRIPT_DIR/verify-installation.sh" --quick || true
+"$SCRIPT_DIR/verify-installation.sh" --quick
 
 echo ""
+if [ "$STEPS_FAILED" -gt 0 ]; then
+    echo "[ERROR] Installation incomplete. Review the failed steps above."
+    exit 1
+fi
+
 echo "Next steps:"
 echo "1. Run './scripts/configure.sh' to set preferences"
 echo "2. Run './scripts/setup-services.sh' to configure auto-startup"
