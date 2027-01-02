@@ -7,12 +7,12 @@ import {
   screensaverMode,
   SCREENSAVER_MODES,
 } from '../config.js';
+import { formatClock, gameStart } from '../utils/game-time.js';
 import { gamePhase } from '../constants/mlb-constants.js';
 import {
   mapApiTeamName,
   getTeamLogo,
   generateGradientBackground,
-  convertTimeToTimezone,
   formatGameStatus,
 } from '../utils/teams.js';
 import { generateBaseballDiamondComponent } from '../diamond.js';
@@ -161,6 +161,7 @@ export async function renderGames(
     const isFinal =
       phase === 'final' && !/postponed|cancelled/i.test(game.status);
     const isScheduled = phase === 'scheduled';
+    const start = isScheduled ? gameStart(game) : null;
     const awayScore = parseInt(game.away_score);
     const homeScore = parseInt(game.home_score);
     const awayLosing = isFinal && awayScore < homeScore;
@@ -225,7 +226,9 @@ export async function renderGames(
                   ),
                   isFinal
                     ? 'Final'
-                    : convertTimeToTimezone(formatGameStatus(game.status))
+                    : start !== null
+                      ? formatClock(start)
+                      : formatGameStatus(game.status)
                 )}
             </div>
         `;
