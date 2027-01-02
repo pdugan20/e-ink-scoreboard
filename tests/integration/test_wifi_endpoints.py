@@ -325,3 +325,19 @@ def test_network_limit_counts_utf8_bytes(client):
             client.post("/api/wifi/connect", json={"ssid": "é" * 17}).status_code == 400
         )
         run.assert_not_called()
+
+
+def test_busy_scan_can_return_clearly_labelled_cached_networks(client):
+    import subprocess
+
+    def run(cmd, **kwargs):
+        if "rescan" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, "", "busy")
+        output = "Ballpark:81::\n" if "list" in cmd else ""
+        return subprocess.CompletedProcess(cmd, 0, output, "")
+
+    with patch("api.wifi_api.subprocess.run", side_effect=run):
+        response = client.get("/api/wifi/networks")
+    assert response.status_code == 200
+    assert response.json["networks"][0]["ssid"] == "Ballpark"
+    assert "cached" in response.json["warning"]

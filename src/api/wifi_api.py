@@ -102,10 +102,7 @@ def wifi_networks():
             timeout=15,
         )
 
-        if rescan.returncode:
-            return jsonify(error="Could not refresh WiFi networks"), 503
-
-        # List networks
+        # A busy adapter may still have a useful recent list.
         result = subprocess.run(
             ["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE", "dev", "wifi", "list"],
             capture_output=True,
@@ -136,6 +133,12 @@ def wifi_networks():
         # Sort by signal strength descending
         networks.sort(key=lambda n: n["signal"], reverse=True)
 
+        if rescan.returncode:
+            if not networks:
+                return jsonify(error="Could not refresh WiFi networks"), 503
+            return jsonify(
+                networks=networks, warning="Scan failed. Showing cached networks."
+            )
         return jsonify({"networks": networks})
 
     except subprocess.TimeoutExpired:
