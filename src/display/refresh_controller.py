@@ -160,7 +160,12 @@ class RefreshController:
                 active = state["has_active_games"]
                 scheduled = state.get("scheduled_games", [])
                 finals = state.get("final_games", [])
-                all_final = bool(finals) and not active and not scheduled
+                all_final = (
+                    bool(finals)
+                    and not active
+                    and not scheduled
+                    and state.get("all_games_final", True)
+                )
                 can_show_feed = mode != "off" and (
                     not state["has_any_games"]
                     or (all_final and mode == "after_last_game")

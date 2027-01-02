@@ -9,6 +9,7 @@ import glob
 import logging
 import os
 
+import requests
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
 
@@ -22,7 +23,7 @@ from api.auth import (
 )
 from api.config_api import config_bp
 from api.display_api import display_bp
-from api.scores_api import fetch_mlb_games, fetch_nfl_games
+from api.scores_api import fetch_mlb_schedule, fetch_nfl_games
 from api.screensaver_api import get_screensaver_data_with_fallback
 from api.static_files import setup_static_routes
 from api.update_api import update_bp
@@ -227,11 +228,11 @@ def get_scores(league):
         if league == "MLB":
             from config.game_status import check_all_games_final
 
-            games = fetch_mlb_games()
+            games, complete = fetch_mlb_schedule()
             return jsonify(
                 {
                     "games": games,
-                    "all_games_final": check_all_games_final(games),
+                    "all_games_final": complete and check_all_games_final(games),
                 }
             )
         elif league == "NFL":
@@ -244,6 +245,11 @@ def get_scores(league):
             )
         else:
             return jsonify({"error": "Invalid league"}), 400
+    except requests.RequestException as e:
+        logger.warning("Score source unavailable: %s", e)
+        return jsonify(
+            games=[], all_games_final=False, error="Scores temporarily unavailable"
+        ), 503
     except Exception as e:
         logger.error(f"Error fetching scores: {e}")
         return jsonify({"error": str(e)}), 500

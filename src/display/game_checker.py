@@ -146,6 +146,10 @@ class GameChecker:
                 "games": games,
             }
 
+            if isinstance(response_data, dict) and "all_games_final" in response_data:
+                # The server may have skipped an incomplete live game.
+                game_state["all_games_final"] = response_data["all_games_final"]
+
             # Only a decoded and classified slate counts as a successful poll.
             self._api_failure_count = 0
             self._circuit_open_until = 0

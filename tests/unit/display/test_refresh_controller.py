@@ -485,3 +485,15 @@ def test_unavailable_schedule_leaves_panel_untouched_and_rechecks():
     board = run_schedule([unavailable, state("Top 9th"), unavailable])
     board.refresh_display.assert_called_once_with(force_update=True)
     board.game_checker.check_screensaver_eligible.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["no_games", "after_last_game"])
+def test_partial_finals_keep_polling_without_a_story(mode):
+    board = run_schedule(
+        [dict(state("Final"), all_games_final=False), state("Top 9th")],
+        mode=mode,
+        feed=True,
+    )
+    board.game_checker.check_screensaver_eligible.assert_not_called()
+    board._sleep_until_tomorrow.assert_not_called()
+    assert board.refresh_display.call_count == 2
