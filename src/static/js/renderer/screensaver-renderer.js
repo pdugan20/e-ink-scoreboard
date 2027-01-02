@@ -100,9 +100,13 @@ export async function tryShowScreensaver(
   league = 'mlb',
   isCurrent = () => true
 ) {
+  // Leave time for the capture worker to see the fallback screen.
+  const controller = new window.AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 12000);
   try {
-    // Try to fetch screensaver data from dev server
-    const response = await fetch(`/api/screensaver/${league}`);
+    const response = await fetch(`/api/screensaver/${league}`, {
+      signal: controller.signal,
+    });
     if (response.ok) {
       const data = await response.json();
 
@@ -117,6 +121,8 @@ export async function tryShowScreensaver(
     }
   } catch (error) {
     console.log('Screensaver not available:', error);
+  } finally {
+    window.clearTimeout(timeout);
   }
   return false;
 }

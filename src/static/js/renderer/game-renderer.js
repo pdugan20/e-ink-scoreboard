@@ -90,20 +90,13 @@ export async function renderGames(
 
   const limit = display.classList.contains('expanded') ? 30 : 15;
   const sorted = sortGamesByFavorite(games, league);
-  // Reserve space for live games before filling the grid with favorites.
-  const displayGames =
-    sorted.length > limit
-      ? sortGamesByFavorite(
-          sorted
-            .sort(
-              (a, b) =>
-                Number(gamePhase(b) === 'active') -
-                Number(gamePhase(a) === 'active')
-            )
-            .slice(0, limit),
-          league
-        )
-      : sorted;
+  const displayGames = sorted.slice(0, limit);
+  const isLive = (game) => gamePhase(game) === 'active';
+  // Preserve favorite order unless it hides all the live games.
+  if (sorted.length > limit && !displayGames.some(isLive)) {
+    const live = sorted.find(isLive);
+    if (live) displayGames[limit - 1] = live;
+  }
 
   if (games.every((game) => gamePhase(game) === 'scheduled')) {
     updateTimeForGameStart(games);

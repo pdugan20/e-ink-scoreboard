@@ -100,3 +100,32 @@ it('marks completed games as final', () => {
   expect(document.querySelector('.losing-score')?.textContent).toBe('1');
   expect(document.querySelector('.final-diamond-png')).toBeTruthy();
 });
+
+it('keeps a scheduled favorite alongside visible live games', () => {
+  const slate = [
+    ...Array.from({ length: 15 }, () => game('Top 2nd')),
+    game('7:05 PM ET', 'Seattle Mariners'),
+  ];
+  renderGames(slate);
+  expect(cards()[0].textContent).toContain('Mariners');
+});
+
+it('falls back to scores before the screenshot timeout when a story stalls', async () => {
+  vi.useFakeTimers();
+  try {
+    fetch.mockImplementation(
+      (_url, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () =>
+            reject(new Error('Timed out'))
+          );
+        })
+    );
+    const render = renderGames([game('Final')], 'mlb', true);
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(cards()).toHaveLength(1);
+    await render;
+  } finally {
+    vi.useRealTimers();
+  }
+});
