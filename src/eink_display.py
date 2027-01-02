@@ -25,6 +25,7 @@ except ImportError:
 
 # Import our modular display components
 from config.display_mode import display_mode
+from config.settings_store import read_runtime_config
 from display.game_checker import GameChecker
 from display.refresh_controller import RefreshController
 from display.screenshot_controller import ScreenshotController
@@ -156,18 +157,13 @@ class EinkDisplayController:
             self.game_checker.cleanup()
 
 
-def load_config(config_file="eink_config.json"):
-    """Load configuration from file if it exists"""
-    if os.path.exists(config_file):
-        try:
-            with open(config_file) as f:
-                user_config = json.load(f)
-                config = CONFIG.copy()
-                config.update(user_config)
-                return config
-        except Exception as e:
-            logger.warning(f"Config load failed - {e}")
-    return CONFIG
+def load_config(config_file=None):
+    """Prefer an explicit path, then EINK_CONFIG_PATH, then the project file."""
+    try:
+        return CONFIG | read_runtime_config(config_file)
+    except (OSError, ValueError, TypeError) as error:
+        logger.warning("Config load failed - %s", error)
+        return CONFIG.copy()
 
 
 def main():
@@ -182,7 +178,7 @@ def main():
         "--force", action="store_true", help="Force update (bypass active game check)"
     )
     parser.add_argument(
-        "--config", default="eink_config.json", help="Configuration file path"
+        "--config", help="Override EINK_CONFIG_PATH or the project src/eink_config.json"
     )
     parser.add_argument("--interval", type=int, help="Refresh interval in seconds")
     parser.add_argument("--url", help="Web server URL")

@@ -17,17 +17,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, jsonify, request
 
 from api.auth import login_required, validate_csrf_token
-from config.settings_store import settings_transaction
+from config.settings_store import JS_PATH, runtime_path, settings_transaction
 
 logger = logging.getLogger(__name__)
 
 config_bp = Blueprint("config", __name__)
 
-# Paths relative to project root (src/ directory)
-EINK_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "eink_config.json")
-JS_CONFIG_PATH = os.path.join(
-    os.path.dirname(__file__), "..", "static", "js", "config.js"
-)
+EINK_CONFIG_PATH = str(runtime_path())
+JS_CONFIG_PATH = str(JS_PATH)
 
 # Maps between JS constant references and actual values
 TIMEZONE_MAP = {

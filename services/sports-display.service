@@ -8,7 +8,7 @@ Type=simple
 User={{USER}}
 WorkingDirectory={{PROJECT_DIR}}
 Environment="PATH={{VENV_PATH}}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-ExecStart={{VENV_PATH}}/bin/python src/eink_display.py --config src/eink_config.json
+ExecStart={{VENV_PATH}}/bin/python src/eink_display.py
 
 # Restart policy
 Restart=always

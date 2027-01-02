@@ -29,6 +29,8 @@ from datetime import datetime, timedelta
 
 import psutil
 
+from config.settings_store import read_runtime_config, runtime_path
+
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
@@ -42,7 +44,7 @@ LOG_PATH = os.environ.get(
 )
 CHECK_INTERVAL = int(os.environ.get("EINK_CHECK_INTERVAL", "30"))
 SERVICE_NAME = os.environ.get("EINK_SERVICE_NAME", "sports-display.service")
-CONFIG_PATH = os.environ.get("EINK_CONFIG_PATH", "src/eink_config.json")
+CONFIG_PATH = str(runtime_path())
 
 # Thresholds
 MAX_MEMORY_MB = 100  # Restart if process uses more than this
@@ -101,8 +103,7 @@ class WatchdogMonitor:
     def _reload_config(self):
         """Pick up settings saves without losing the last good config on a read error."""
         try:
-            with open(CONFIG_PATH) as f:
-                config = json.load(f)
+            config = read_runtime_config(CONFIG_PATH)
             interval = int(config.get("refresh_interval", 360))
             screenshot = os.environ.get(
                 "EINK_SCREENSHOT_PATH", config.get("screenshot_path", SCREENSHOT_PATH)

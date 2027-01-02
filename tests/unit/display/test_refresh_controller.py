@@ -138,14 +138,14 @@ class TestRefreshDisplay:
         screenshot_controller.process_image.assert_called_once()
         screenshot_controller.update_display.assert_called_once()
         # Should NOT check for active games when force_update=True
-        game_checker.check_active_games.assert_not_called()
+        game_checker.get_game_state.assert_not_called()
 
     def test_refresh_display_with_active_games(self):
         """Test that display updates when there are active games"""
         # Arrange
         config = {"max_retries": 3, "retry_delay": 1}
         game_checker = Mock()
-        game_checker.check_active_games.return_value = True  # Active games exist
+        game_checker.get_game_state.return_value = {"has_active_games": True}
         screenshot_controller = Mock()
         screenshot_controller.take_screenshot.return_value = True
         screenshot_controller.process_image.return_value = Mock()
@@ -158,7 +158,7 @@ class TestRefreshDisplay:
 
         # Assert
         assert result is True
-        game_checker.check_active_games.assert_called_once()
+        game_checker.get_game_state.assert_called_once()
         screenshot_controller.take_screenshot.assert_called_once()
 
     def test_refresh_display_no_active_games_skips_update(self):
@@ -166,7 +166,7 @@ class TestRefreshDisplay:
         # Arrange
         config = {"max_retries": 3, "retry_delay": 1}
         game_checker = Mock()
-        game_checker.check_active_games.return_value = False  # No active games
+        game_checker.get_game_state.return_value = {"has_active_games": False}
         screenshot_controller = Mock()
 
         controller = RefreshController(config, game_checker, screenshot_controller)
@@ -176,7 +176,7 @@ class TestRefreshDisplay:
 
         # Assert
         assert result is True  # Success, but skipped
-        game_checker.check_active_games.assert_called_once()
+        game_checker.get_game_state.assert_called_once()
         screenshot_controller.take_screenshot.assert_not_called()  # Skipped
 
     @patch("src.display.refresh_controller.time.sleep")
