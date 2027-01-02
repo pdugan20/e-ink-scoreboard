@@ -93,10 +93,9 @@ class SubprocessGuardian:
             logger.error(f"Resource check failed: {e}")
             return False, str(e)
 
-    def kill_process_tree(self, pid: int):
+    def kill_process_tree(self, parent: psutil.Process):
         """Kill a process and all its children."""
         try:
-            parent = psutil.Process(pid)
             children = parent.children(recursive=True)
 
             # Terminate children first
@@ -126,7 +125,7 @@ class SubprocessGuardian:
         except psutil.NoSuchProcess:
             pass  # Already dead
         except Exception as e:
-            logger.error(f"Error killing process tree {pid}: {e}")
+            logger.error(f"Error killing process tree {parent.pid}: {e}")
 
     def run_with_guardian(
         self,
@@ -171,7 +170,7 @@ class SubprocessGuardian:
             logger.info(f"Timeout: {timeout}s, Critical: {critical_operation}")
 
             # Start the subprocess with unbuffered output
-            process = subprocess.Popen(
+            process = psutil.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -187,7 +186,7 @@ class SubprocessGuardian:
                 },
             )
 
-            self.active_processes.add(process.pid)
+            self.active_processes.add(process)
             logger.info(f"Started subprocess PID {process.pid}")
 
             # Collect output in lists
@@ -226,7 +225,7 @@ class SubprocessGuardian:
                     logger.error(
                         f"EMERGENCY: Force killing hung subprocess {process.pid}"
                     )
-                    self.kill_process_tree(process.pid)
+                    self.kill_process_tree(process)
 
             timer = Timer(timeout + 10, emergency_kill)  # Extra 10s grace
             timer.start()
@@ -254,12 +253,12 @@ class SubprocessGuardian:
                         logger.error(f"Final stderr: {stderr}")
                     return False, stdout, stderr
 
-            except subprocess.TimeoutExpired:
+            except psutil.TimeoutExpired:
                 logger.error(f"Subprocess {process.pid} timed out after {timeout}s")
 
                 # Take the descendant snapshot before the worker can exit and
                 # orphan its Playwright driver or Chromium children.
-                self.kill_process_tree(process.pid)
+                self.kill_process_tree(process)
                 process.wait(timeout=self.KILL_GRACE_PERIOD)
 
                 return False, None, f"Process timed out after {timeout} seconds"
@@ -267,7 +266,7 @@ class SubprocessGuardian:
         except Exception as e:
             logger.error(f"Subprocess execution failed: {e}")
             if process and process.poll() is None:
-                self.kill_process_tree(process.pid)
+                self.kill_process_tree(process)
             return False, None, str(e)
 
         finally:
@@ -275,7 +274,7 @@ class SubprocessGuardian:
             if timer:
                 timer.cancel()
             if process:
-                self.active_processes.discard(process.pid)
+                self.active_processes.discard(process)
                 # Close pipes to prevent file descriptor leaks
                 try:
                     if process.stdout:
@@ -291,14 +290,14 @@ class SubprocessGuardian:
                 if process.poll() is None:
                     try:
                         process.kill()
-                    except (ProcessLookupError, PermissionError):
+                    except (psutil.Error, ProcessLookupError, PermissionError):
                         pass
 
     def cleanup_all(self):
         """Emergency cleanup of all tracked processes."""
         logger.warning(f"Emergency cleanup of {len(self.active_processes)} processes")
-        for pid in list(self.active_processes):
-            self.kill_process_tree(pid)
+        for process in list(self.active_processes):
+            self.kill_process_tree(process)
         self.active_processes.clear()
 
 

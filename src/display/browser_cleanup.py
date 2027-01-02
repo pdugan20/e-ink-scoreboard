@@ -18,7 +18,7 @@ class BrowserCleanup:
     def browser_children():
         try:
             children = psutil.Process().children(recursive=True)
-        except psutil.Error as error:
+        except Exception as error:
             logger.warning("Cannot inspect browser children: %s", error)
             return []
         browsers = []
@@ -58,8 +58,6 @@ class BrowserCleanup:
     def emergency_memory_recovery():
         """Emergency memory recovery when critically low."""
         try:
-            BrowserCleanup.stop_browser_children()
-
             # Clear page cache
             try:
                 subprocess.run(["sync"], timeout=5)

@@ -8,8 +8,6 @@ import logging
 import os
 import platform
 import sys
-import time
-from contextlib import contextmanager
 
 import psutil
 from PIL import Image
@@ -49,37 +47,6 @@ class ScreenshotController:
         except FileNotFoundError:
             return False
 
-    def _kill_hanging_browsers(self):
-        """Clean up browser children belonging to this display process."""
-        try:
-            BrowserCleanup.stop_browser_children()
-        except Exception as e:
-            logger.warning(f"Error during browser cleanup: {e}")
-
-    @contextmanager
-    def _browser_process_manager(self):
-        """Context manager to ensure browser processes are cleaned up."""
-        initial_browsers = self._count_browser_processes()
-        log_before_screenshot(logger)
-
-        try:
-            yield
-        finally:
-            final_browsers = self._count_browser_processes()
-
-            # If we have more browser processes than we started with, try cleanup
-            if final_browsers > initial_browsers:
-                logger.warning(
-                    f"Browser process count increased from {initial_browsers} to {final_browsers}"
-                )
-                self._kill_hanging_browsers()
-                time.sleep(2)  # Give cleanup time to work
-                after_cleanup = self._count_browser_processes()
-                logger.info(f"After cleanup: {after_cleanup} browser processes")
-
-    def _count_browser_processes(self):
-        return len(BrowserCleanup.browser_children())
-
     def _check_memory_available(self):
         """Check if there's enough memory to safely take a screenshot."""
         try:
@@ -92,9 +59,6 @@ class ScreenshotController:
                 )
 
                 gc.collect()
-
-                # Kill any hanging browsers to free memory
-                self._kill_hanging_browsers()
 
                 # Check again after cleanup
                 mem = psutil.virtual_memory()
@@ -134,33 +98,32 @@ class ScreenshotController:
             logger.warning("Insufficient memory for screenshot, skipping this cycle")
             return False
 
-        with self._browser_process_manager():
-            try:
-                # Subprocess guardian now handles timeouts and resource checks
-                success = self._screenshot_playwright()
-                log_after_screenshot(logger, success)
+        log_before_screenshot(logger)
+        try:
+            # Subprocess guardian now handles timeouts and resource checks
+            success = self._screenshot_playwright()
+            log_after_screenshot(logger, success)
 
-                # Force garbage collection after screenshot to free memory
-                gc.collect()
+            # Force garbage collection after screenshot to free memory
+            gc.collect()
 
-                return success
+            return success
 
-            except TimeoutError as e:
-                logger.error(f"Screenshot timed out: {e}")
-                self._kill_hanging_browsers()
-                log_after_screenshot(logger, False)
-                return False
-            except ImportError as e:
-                logger.error(f"Playwright not available: {e}")
-                logger.error(
-                    "Please install Playwright: pip install playwright && playwright install chromium"
-                )
-                log_after_screenshot(logger, False)
-                return False
-            except Exception as e:
-                logger.error(f"Screenshot failed: {e}")
-                log_after_screenshot(logger, False)
-                return False
+        except TimeoutError as e:
+            logger.error(f"Screenshot timed out: {e}")
+            log_after_screenshot(logger, False)
+            return False
+        except ImportError as e:
+            logger.error(f"Playwright not available: {e}")
+            logger.error(
+                "Please install Playwright: pip install playwright && playwright install chromium"
+            )
+            log_after_screenshot(logger, False)
+            return False
+        except Exception as e:
+            logger.error(f"Screenshot failed: {e}")
+            log_after_screenshot(logger, False)
+            return False
 
     def _screenshot_playwright(self):
         """Take screenshot using subprocess to prevent kernel hangs."""
@@ -205,14 +168,10 @@ class ScreenshotController:
                 return True
             else:
                 logger.error(f"Subprocess failed: {stderr}")
-                # Guardian already handles cleanup, but ensure browsers are dead
-                self._kill_hanging_browsers()
                 return False
 
         except Exception as e:
             logger.error(f"Subprocess screenshot error: {e}")
-            # Emergency cleanup
-            self._kill_hanging_browsers()
             return False
 
     def process_image(self):
