@@ -5,7 +5,8 @@ Screensaver API endpoints for fetching team news content.
 import logging
 import os
 import re
-import sys
+
+from services.screensaver_service import ScreensaverService
 
 logger = logging.getLogger(__name__)
 
@@ -60,12 +61,6 @@ def get_favorite_teams_from_config():
 def get_screensaver_data(league, feed_type="news"):
     """Fetch screensaver article for favorite team in specified league."""
     try:
-        # Import and initialize the screensaver service
-        sys.path.append(os.path.dirname(os.path.dirname(__file__)))
-        from services.screensaver_service import ScreensaverService
-
-        screensaver_service = ScreensaverService()
-
         # Get favorite teams from the JavaScript config file
         favorite_teams_config = get_favorite_teams_from_config()
         favorite_teams = favorite_teams_config.get(league.lower(), [])
@@ -74,7 +69,7 @@ def get_screensaver_data(league, feed_type="news"):
             return {}
 
         # Fetch article for the favorite team
-        article_data = screensaver_service.fetch_article_for_favorites(
+        article_data = ScreensaverService().fetch_article_for_favorites(
             favorite_teams, league.lower(), feed_type
         )
 

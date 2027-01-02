@@ -6,9 +6,13 @@ image URL formatting, and article processing.
 """
 
 import json
-from unittest.mock import MagicMock
+import threading
+from unittest.mock import MagicMock, patch
 
+import feedparser
 import pytest
+import requests
+from freezegun import freeze_time
 
 from src.services.screensaver_service import ScreensaverService
 
@@ -252,3 +256,69 @@ class TestProcessArticle:
 
         # Assert
         assert result["feed_source"] == "photos"
+
+
+@pytest.mark.parametrize(
+    ("published", "allowed"),
+    [
+        ("Sun, 27 Sep 2026 22:26:33 GMT", False),
+        ("Sat, 26 Dec 2026 11:59:59 GMT", False),
+        ("Sat, 26 Dec 2026 04:00:00 -0800", True),
+        ("Sat, 02 Jan 2027 12:00:01 GMT", False),
+        ("not a date", False),
+        ("", False),
+    ],
+)
+@freeze_time("2027-01-02 12:00:00")
+def test_only_recent_dated_photos_can_be_shown(tmp_path, published, allowed):
+    service = ScreensaverService(_create_config_file(tmp_path))
+    feed = feedparser.parse(f"""<rss version="2.0"><channel><item>
+        <title>Game photo</title><pubDate>{published}</pubDate>
+        <enclosure type="image/jpeg" url="https://example.com/one.jpg"/>
+        </item></channel></rss>""")
+    with patch.object(service, "_parse_feed_with_timeout", return_value=feed):
+        result = service.fetch_article("Seattle Mariners", feed_type="photos")
+    assert bool(result["image_url"]) is allowed
+
+
+def test_timeout_does_not_leave_parser_threads(tmp_path, requests_mock):
+    service = ScreensaverService(_create_config_file(tmp_path))
+    url = service.get_team_rss_url("Seattle Mariners")
+    requests_mock.get(url, exc=requests.Timeout)
+    started = []
+    gate = threading.Event()
+
+    def blocked_parser(_url):
+        started.append(threading.current_thread())
+        gate.wait(2)
+
+    with patch("feedparser.parse", side_effect=blocked_parser):
+        try:
+            worker = threading.Thread(
+                target=service._parse_feed_with_timeout, args=(url, 0.05)
+            )
+            worker.start()
+            worker.join(1)
+            assert not worker.is_alive()
+            assert not any(t.is_alive() for t in started)
+            assert requests_mock.called
+        finally:
+            gate.set()
+            worker.join()
+            for thread in started:
+                thread.join()
+
+
+def test_feed_deadline_stops_a_slow_body_and_closes_response(tmp_path):
+    service = ScreensaverService(_create_config_file(tmp_path))
+    with patch("requests.get") as request, patch("feedparser.parse") as parse:
+        response = request.return_value.__enter__.return_value
+        response.raw.read1.side_effect = [b"<rss>", b"more", b"</rss>", b""]
+        with patch("src.services.screensaver_service.time") as clock:
+            clock.monotonic.side_effect = [0, 7, 14]
+            assert (
+                service._parse_feed_with_timeout("https://example.com/feed", 10) is None
+            )
+        assert response.raw.read1.call_count == 2
+        request.return_value.__exit__.assert_called_once()
+        parse.assert_not_called()
