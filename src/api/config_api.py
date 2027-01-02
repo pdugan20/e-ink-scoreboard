@@ -346,9 +346,9 @@ def update_config():
 
         logger.info(f"Configuration updated: {list(data.keys())}")
 
-        # Restart display service to pick up new refresh interval
+        # Reload settings held by the running scheduler
         service_restarted = False
-        if "refresh_interval" in data:
+        if "refresh_interval" in data or "screensaver_mode" in data:
             service_restarted = _restart_display_service()
 
         return jsonify(
@@ -452,11 +452,16 @@ def _get_server_uptime():
 
 def _get_screenshot_age():
     """Return age of the latest screenshot in seconds, or None."""
-    screenshot_path = "/tmp/sports_display.png"
     try:
+        screenshot_path = os.path.expanduser(
+            os.environ.get(
+                "EINK_SCREENSHOT_PATH",
+                read_eink_config().get("screenshot_path", "/tmp/sports_display.png"),
+            )
+        )
         if os.path.exists(screenshot_path):
             return int(time.time() - os.path.getmtime(screenshot_path))
-    except OSError:
+    except (OSError, ValueError):
         pass
     return None
 

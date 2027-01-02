@@ -21,6 +21,7 @@ class RefreshController:
 
     def __init__(self, config, game_checker, screenshot_controller):
         self.config = config
+        self.idle_until = 0
         self.game_checker = game_checker
         self.screenshot_controller = screenshot_controller
 
@@ -122,6 +123,7 @@ class RefreshController:
         remaining = sleep_seconds
         while remaining > 0:
             sleep_time = min(chunk_seconds, remaining)
+            self.idle_until = time.time() + sleep_time + 180
             time.sleep(sleep_time)
             remaining -= sleep_time
 
@@ -137,216 +139,69 @@ class RefreshController:
         # Wait for sufficient memory on startup
         self._wait_for_memory_on_startup()
 
-        last_game_date = None
-        new_games_detected = False
-        last_screensaver_hour = None
-        last_final_game_count = 0
+        last_displayed = None
+        last_feed_check = None
+        feed_available = False
+        mode = self.config.get("screensaver_mode", "no_games")
 
         while True:
             try:
-                # Check current game date
-                current_date = datetime.now().strftime("%Y-%m-%d")
-                current_hour = datetime.now().hour
+                now = datetime.now()
+                state = self.game_checker.get_game_state()
+                active = state["has_active_games"]
+                scheduled = state.get("scheduled_games", [])
+                finals = state.get("final_games", [])
+                all_final = bool(finals) and not active and not scheduled
+                can_show_feed = mode != "off" and (
+                    not state["has_any_games"]
+                    or (all_final and mode == "after_last_game")
+                )
 
-                # Force update if it's a new day
-                force_update = False
-                if last_game_date != current_date:
-                    logger.info(f"New game day - {current_date}")
-                    last_game_date = current_date
-                    new_games_detected = False
-                    last_screensaver_hour = None  # Reset screensaver hour tracking
-                    last_final_game_count = 0  # Reset final game count for new day
-                    force_update = True
-
-                # Get consistent game state to prevent race conditions during transitions
-                game_state = self.game_checker.get_game_state()
-                has_active_games = game_state["has_active_games"]
-                has_any_games = game_state["has_any_games"]
-                screensaver_eligible = False  # Initialize here to avoid scope issues
-
-                if has_any_games:
-                    # There are games today (active, final, or scheduled) - show game scoreboard
-                    scheduled_games = game_state.get("scheduled_games", [])
-                    final_games = game_state.get("final_games", [])
-                    current_final_count = len(final_games)
-
-                    # Check if new games have finished (transitioned to final)
-                    new_final_games = (
-                        current_final_count > last_final_game_count
-                        and last_final_game_count > 0
-                    )
-
-                    # Update display if:
-                    # 1. There are active games (live updates)
-                    # 2. It's a new day (force_update=True)
-                    # 3. There are scheduled games and we haven't shown them yet today
-                    # 4. New games have just finished (need to show final scores)
-                    should_update = (
-                        has_active_games
-                        or force_update
-                        or (scheduled_games and not new_games_detected)
-                        or new_final_games
-                    )
-
-                    if should_update:
-                        # Mark that we've shown scheduled games for today
-                        if (
-                            scheduled_games
-                            and not new_games_detected
-                            and not has_active_games
-                        ):
-                            logger.info(
-                                f"Found {len(scheduled_games)} scheduled games - updating display for today's schedule"
-                            )
-                            new_games_detected = True
-
-                        # Log if updating due to newly finished games
-                        if new_final_games:
-                            logger.info(
-                                f"Game(s) finished - updating display with final scores ({current_final_count} final games)"
-                            )
-
-                        success = self.refresh_display(
-                            force_update=(
-                                force_update or not has_active_games or new_final_games
-                            )
-                        )
-                        last_screensaver_hour = (
-                            None  # Reset since we're not in screensaver mode
-                        )
-
-                        # Update the final game count after successful display update
-                        if success:
-                            last_final_game_count = current_final_count
-
-                        if success and not force_update:
-                            logger.info(f"Checked for active games at {datetime.now()}")
-                        elif success and force_update:
-                            logger.info(f"Display updated at {datetime.now()}")
-                        else:
-                            logger.error("Display refresh failed")
-                    else:
-                        # No active games and already displayed scheduled games
-                        # Update the final game count even when not updating display
-                        last_final_game_count = current_final_count
-
-                        if scheduled_games:
-                            # Games are scheduled but haven't started yet - keep checking
-                            logger.info(
-                                f"No active games, but {len(scheduled_games)} scheduled games pending. "
-                                f"Continuing regular checks."
-                            )
-                        elif final_games and not scheduled_games:
-                            # All games are final and no more scheduled
-                            screensaver_mode = self.config.get(
-                                "screensaver_mode", "no_games"
-                            )
-                            if screensaver_mode == "after_last_game":
-                                # Check if screensaver content is available
-                                screensaver_eligible = (
-                                    self.game_checker.check_screensaver_eligible()
-                                )
-                                if screensaver_eligible:
-                                    # Enter screensaver mode with hourly refresh
-                                    should_update_screensaver = (
-                                        last_screensaver_hour is None
-                                        or current_hour != last_screensaver_hour
-                                    )
-                                    if should_update_screensaver:
-                                        logger.info(
-                                            "All games final - showing screensaver"
-                                        )
-                                        success = self.refresh_display(
-                                            force_update=True
-                                        )
-                                        if success:
-                                            last_screensaver_hour = current_hour
-                                            logger.info(
-                                                f"Post-game screensaver updated at {datetime.now()}, "
-                                                f"next refresh at hour {(current_hour + 1) % 24}"
-                                            )
-                                        else:
-                                            logger.error(
-                                                "Post-game screensaver refresh failed"
-                                            )
-                                    else:
-                                        logger.debug(
-                                            f"Post-game screensaver active, next refresh at hour "
-                                            f"{(current_hour + 1) % 24}"
-                                        )
-                                else:
-                                    # Screensaver not available, sleep until next day
-                                    self._sleep_until_tomorrow()
-                                    continue
-                            else:
-                                # Default: sleep until next day
-                                self._sleep_until_tomorrow()
-                                continue
-                        else:
-                            # Edge case: games exist but no clear status
-                            logger.info(
-                                "Games exist but status unclear, continuing regular checks"
-                            )
-
-                else:
-                    # No games today - check if screensaver is eligible
-                    screensaver_eligible = (
+                # Rotate articles hourly. A day without an eligible feed is a
+                # static board, but a temporary feed outage can recover later.
+                hour = (now.date(), now.hour)
+                if not can_show_feed:
+                    last_feed_check = None
+                    feed_available = False
+                elif not feed_available or last_feed_check != hour:
+                    feed_available = bool(
                         self.game_checker.check_screensaver_eligible()
                     )
+                    last_feed_check = hour
 
-                    if screensaver_eligible:
-                        # Screensaver mode - refresh every hour with new story
-                        should_update_screensaver = (
-                            force_update
-                            or last_screensaver_hour is None
-                            or current_hour != last_screensaver_hour
-                        )
-
-                        if should_update_screensaver:
-                            if force_update:
-                                logger.info(
-                                    "No games today - entering screensaver mode"
-                                )
-                            else:
-                                logger.info("Refreshing screensaver with new article")
-
-                            success = self.refresh_display(force_update=True)
-                            if success:
-                                last_screensaver_hour = current_hour
-                                logger.info(
-                                    f"Screensaver updated at {datetime.now()}, next refresh at hour {(current_hour + 1) % 24}"
-                                )
-                            else:
-                                logger.error("Screensaver refresh failed")
-                        else:
-                            logger.debug(
-                                f"Screensaver active, next refresh at hour {(current_hour + 1) % 24}"
-                            )
-
+                # Compare the actual slate, including start times and finals,
+                # with what reached the panel. A failed write is never a match.
+                snapshot = (
+                    now.date(),
+                    active,
+                    scheduled,
+                    finals,
+                    hour if feed_available else None,
+                )
+                success = True
+                if active or snapshot != last_displayed:
+                    # The decision already used a single consistent game state.
+                    success = self.refresh_display(force_update=True)
+                    if success:
+                        last_displayed = snapshot
                     else:
-                        # No screensaver available - show no games message
-                        if force_update:
-                            logger.info("No games today - displaying no-games message")
-                            success = self.refresh_display(force_update=True)
-                            if success:
-                                logger.info(
-                                    f"No-games display updated at {datetime.now()}"
-                                )
-                            else:
-                                logger.error("No-games display update failed")
-                        else:
-                            logger.debug(
-                                "No games, no screensaver - waiting for next day"
-                            )
+                        logger.error("Display refresh failed, will retry next check")
 
-                logger.debug(f"Next check in {self.config['refresh_interval']} seconds")
+                if success and all_final and not can_show_feed:
+                    self._sleep_until_tomorrow()
+                    continue
 
                 # Hourly maintenance: resource snapshot and garbage collection
-                if datetime.now().minute == 0:
+                if now.minute == 0:
                     log_resource_snapshot(logger, "HOURLY_CHECK")
                     gc.collect()
 
-                time.sleep(int(self.config["refresh_interval"]))
+                interval = int(self.config["refresh_interval"])
+                if success and not active:
+                    self.idle_until = time.time() + interval + 180
+                else:
+                    self.idle_until = 0
+                time.sleep(interval)
 
             except KeyboardInterrupt:
                 logger.info("Shutting down")

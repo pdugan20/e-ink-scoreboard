@@ -5,9 +5,10 @@ Tests refresh timing, memory management, and display update logic.
 """
 
 import sys
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import pytest
+from freezegun import freeze_time
 
 # Mock the config module before importing RefreshController
 sys.modules["config"] = MagicMock()
@@ -272,51 +273,6 @@ class TestRunContinuous:
     @patch("src.display.refresh_controller.datetime")
     @patch.object(RefreshController, "_wait_for_memory_on_startup")
     @patch.object(RefreshController, "refresh_display")
-    def test_run_continuous_new_game_day_forces_update(
-        self, mock_refresh, mock_wait_memory, mock_datetime, mock_sleep
-    ):
-        """Test that a new game day forces a display update"""
-        # Arrange
-        config = {"refresh_interval": 60, "retry_delay": 5}
-        game_checker = Mock()
-        game_checker.get_game_state.return_value = {
-            "has_active_games": False,
-            "has_any_games": True,
-            "scheduled_games": [{"status": "7:05 PM ET"}],
-            "final_games": [],
-        }
-        screenshot_controller = Mock()
-
-        controller = RefreshController(config, game_checker, screenshot_controller)
-
-        # Setup datetime mock to return specific dates
-        mock_now = Mock()
-        mock_now.strftime.side_effect = lambda fmt: (
-            "2024-09-15" if fmt == "%Y-%m-%d" else "12"
-        )
-        mock_now.hour = 12
-        mock_datetime.now.return_value = mock_now
-
-        wait_callback = Mock(return_value=True)
-        mock_refresh.return_value = True
-
-        # Make sleep raise KeyboardInterrupt after first iteration
-        mock_sleep.side_effect = KeyboardInterrupt()
-
-        # Act
-        controller.run_continuous(wait_callback)
-
-        # Assert
-        # Should have called refresh_display with force_update=True for new day
-        assert mock_refresh.call_count >= 1
-        # First call should be with force_update=True
-        first_call = mock_refresh.call_args_list[0]
-        assert first_call[1].get("force_update") is True
-
-    @patch("src.display.refresh_controller.time.sleep")
-    @patch("src.display.refresh_controller.datetime")
-    @patch.object(RefreshController, "_wait_for_memory_on_startup")
-    @patch.object(RefreshController, "refresh_display")
     def test_run_continuous_server_not_ready(
         self, mock_refresh, mock_wait_memory, mock_datetime, mock_sleep
     ):
@@ -406,10 +362,8 @@ class TestRunContinuous:
         controller.run_continuous(wait_callback)
 
         # Assert
-        # Should have logged the network error
-        assert mock_log_resource.called
-        # Should have slept with backoff
-        assert mock_sleep.called
+        assert mock_log_resource.call_args.args[1] == "NETWORK_ERROR"
+        mock_sleep.assert_called_once_with(10)
 
     @patch("src.display.refresh_controller.time.sleep")
     @patch("src.display.refresh_controller.datetime")
@@ -452,3 +406,82 @@ class TestRunContinuous:
         # Verify it was called with MEMORY_ERROR tag
         call_args = [call[0][1] for call in mock_log_resource.call_args_list]
         assert "MEMORY_ERROR" in call_args
+
+
+def run_schedule(
+    states, *, mode="no_games", results=(), start="2026-04-15 12:10", feed=False
+):
+    """Advance one scheduled check per minute, without touching the display."""
+    checker = Mock()
+    checker.get_game_state.side_effect = [*states, KeyboardInterrupt()]
+    if isinstance(feed, list):
+        checker.check_screensaver_eligible.side_effect = feed
+    else:
+        checker.check_screensaver_eligible.return_value = feed
+    controller = RefreshController(
+        {"refresh_interval": 60, "retry_delay": 5, "screensaver_mode": mode},
+        checker,
+        Mock(),
+    )
+    controller._wait_for_memory_on_startup = Mock()
+    controller._sleep_until_tomorrow = Mock(side_effect=KeyboardInterrupt())
+    controller.refresh_display = Mock(return_value=True)
+    if results:
+        controller.refresh_display.side_effect = results
+    with (
+        freeze_time(start) as clock,
+        patch("src.display.refresh_controller.time.sleep", side_effect=clock.tick),
+    ):
+        controller.run_continuous(lambda: True)
+    return controller
+
+
+def state(status=None):
+    game = {"status": status}
+    return {
+        "has_active_games": status == "Top 9th",
+        "has_any_games": bool(status),
+        "scheduled_games": [game] if status and status.endswith("ET") else [],
+        "final_games": [game] if status == "Final" else [],
+        "games": [game] if status else [],
+    }
+
+
+def test_first_final_is_written_before_overnight_sleep():
+    board = run_schedule([state("Top 9th"), state("Final"), state("Final")])
+    assert board.refresh_display.call_args_list == [call(force_update=True)] * 2
+    board._sleep_until_tomorrow.assert_called_once()
+
+
+def test_schedule_changes_and_disappears():
+    early, late = state("7:05 PM ET"), state("8:05 PM ET")
+    board = run_schedule([early, early, late, state(), state()])
+    assert board.refresh_display.call_count == 3
+
+
+@pytest.mark.parametrize("status", ["7:05 PM ET", None, "Final"])
+def test_static_board_retries_until_success(status):
+    board = run_schedule([state(status)] * 3, results=[False, True])
+    assert board.refresh_display.call_count == 2
+
+
+def test_screensaver_off_does_no_hourly_work():
+    board = run_schedule([state()] * 3, mode="off", start="2026-04-15 12:59", feed=True)
+    board.game_checker.check_screensaver_eligible.assert_not_called()
+    board.refresh_display.assert_called_once_with(force_update=True)
+
+
+def test_screensaver_rotates_at_hour_boundary():
+    board = run_schedule([state()] * 4, start="2026-04-15 12:59", feed=True)
+    assert board.refresh_display.call_count == 2
+
+
+def test_unchanged_schedule_refreshes_again_at_midnight():
+    board = run_schedule([state("7:05 PM ET")] * 4, start="2026-04-15 23:58")
+    assert board.refresh_display.call_args_list == [call(force_update=True)] * 2
+
+
+def test_feed_outage_rechecked_before_next_hour():
+    board = run_schedule([state()] * 3, feed=[False, True])
+    assert board.game_checker.check_screensaver_eligible.call_count == 2
+    assert board.refresh_display.call_count == 2
