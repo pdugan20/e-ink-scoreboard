@@ -1,5 +1,6 @@
 """Run the Pi scripts on a disposable filesystem with no system command access."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -77,7 +78,15 @@ done
         return subprocess.run(
             ["/bin/bash", scripts / script, *args],
             cwd=cwd,
-            env={"PATH": str(commands), "HOME": str(tmp_path), "TMPDIR": str(tmpdir)},
+            env={
+                "PATH": str(commands),
+                "HOME": str(tmp_path),
+                "TMPDIR": str(tmpdir),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "LC_ALL": "C",
+                "GIT_ALLOW_PROTOCOL": "file",
+            },
             capture_output=True,
             text=True,
             timeout=10,
@@ -213,3 +222,173 @@ def test_verify_checks_module_syntax_and_exports_without_system_node(
     assert (result.returncode == 0) == valid, result.stdout + result.stderr
     if not valid:
         assert "[FAIL] config.js" in result.stdout
+
+
+@pytest.fixture
+def checkout(pi, tmp_path):
+    """An installed branch and upstream in one offline test repository."""
+    for path in ["src/config", "src/static/js"]:
+        shutil.copytree(
+            ROOT / path, tmp_path / path, ignore=shutil.ignore_patterns("__pycache__")
+        )
+    backend = tmp_path / "src/eink_config.json"
+    frontend = tmp_path / "src/static/js/config.js"
+    shutil.copy(ROOT / "src/eink_config.json", backend)
+    for script in (ROOT / "scripts").glob("upgrade*.py"):
+        shutil.copy(script, tmp_path / "scripts")
+    executable(tmp_path / "bin/git", f'exec "{shutil.which("git")}" "$@"')
+    executable(
+        tmp_path / ".virtualenvs/pimoroni/bin/python", f'exec "{sys.executable}" "$@"'
+    )
+
+    def git(*args):
+        return subprocess.check_output(
+            [shutil.which("git"), *args],
+            cwd=tmp_path,
+            text=True,
+            env={
+                "HOME": str(tmp_path),
+                "GIT_ALLOW_PROTOCOL": "file",
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
+            stderr=subprocess.PIPE,
+        ).strip()
+
+    git("init", "-b", "main")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Test")
+    git("config", "merge.autoStash", "true")
+    git("remote", "add", "origin", ".")
+    git("add", "src")
+    git("commit", "-m", "installed")
+    git("branch", "installed")
+    return git, backend, frontend
+
+
+@pytest.mark.parametrize("failure", ["offline", "conflict", "staged", "invalid"])
+def test_upgrade_failure_leaves_settings_and_index_alone(checkout, pi, failure):
+    git, backend, frontend = checkout
+    if failure == "offline":
+        git("remote", "set-url", "origin", "./missing")
+    elif failure == "invalid":
+        frontend.write_text(frontend.read_text() + "\n{\n")
+    else:
+        frontend.write_text(
+            frontend.read_text().replace("Seattle Mariners", "New York Mets")
+        )
+    git("commit", "--allow-empty", "-am", "next")
+    git("switch", "installed")
+    backend.write_text(
+        json.dumps(dict(json.loads(backend.read_text()), refresh_interval=120))
+    )
+    frontend.write_text(
+        frontend.read_text().replace("Seattle Mariners", "Boston Red Sox")
+    )
+    if failure == "staged":
+        git("add", "src/eink_config.json")
+    before = (
+        backend.read_bytes(),
+        frontend.read_bytes(),
+        git("status", "--porcelain", "-uno"),
+    )
+    result = pi("upgrade.sh")
+    assert result.returncode != 0, result.stdout
+    assert (
+        backend.read_bytes(),
+        frontend.read_bytes(),
+        git("status", "--porcelain", "-uno"),
+    ) == before
+    assert not git("stash", "list")
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main^")
+    assert "[Step 2/5]" not in result.stdout
+
+
+def test_upgrade_merges_independent_edits_without_touching_existing_stash(checkout, pi):
+    git, backend, frontend = checkout
+    frontend.write_text(frontend.read_text() + "\n// new default\n")
+    backend.write_text(
+        backend.read_text().replace('"display_height": 480', '"display_height": 600')
+    )
+    git("commit", "-am", "next")
+    git("switch", "installed")
+    frontend.write_text(frontend.read_text() + "\n// unrelated\n")
+    git("stash", "push", "-m", "preexisting")
+    previous = git("rev-parse", "stash")
+    frontend.write_text(
+        frontend.read_text().replace("Seattle Mariners", "Boston Red Sox")
+    )
+    backend.write_text(
+        backend.read_text().replace(
+            '"refresh_interval": 900', '"refresh_interval": 120'
+        )
+    )
+    result = pi("upgrade.sh")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Boston Red Sox" in frontend.read_text()
+    assert "// new default" in frontend.read_text()
+    assert json.loads(backend.read_text())["refresh_interval"] == 120
+    assert json.loads(backend.read_text())["display_height"] == 600
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main")
+    assert git("rev-parse", "stash") == previous
+
+
+def test_rejected_fast_forward_restores_live_edits(checkout, pi):
+    git, backend, frontend = checkout
+    other = frontend.with_name("settings-wifi.js")
+    frontend.write_text(frontend.read_text() + "\n// new default\n")
+    other.write_text("// changed remotely")
+    git("commit", "-am", "next")
+    git("switch", "installed")
+    other.write_text("// changed locally")
+    frontend.write_text(
+        frontend.read_text().replace("Seattle Mariners", "Boston Red Sox")
+    )
+    backend.write_text(
+        backend.read_text().replace(
+            '"refresh_interval": 900', '"refresh_interval": 120'
+        )
+    )
+    before = (backend.read_bytes(), frontend.read_bytes())
+    result = pi("upgrade.sh")
+    assert result.returncode != 0
+    assert "would be overwritten by merge" in result.stderr
+    assert other.read_text() == "// changed locally"
+    assert (backend.read_bytes(), frontend.read_bytes()) == before
+    assert not git("stash", "list")
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main^")
+
+
+def test_check_merged_settings_against_incoming_display_modules(checkout, pi):
+    git, backend, frontend = checkout
+    other = frontend.with_name("theme-manager.js")
+    other.write_text("import { NEW_THEME } from './config.js';\n" + other.read_text())
+    git("commit", "-am", "next")
+    git("switch", "installed")
+    result = pi("upgrade.sh")
+    assert result.returncode != 0
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main^")
+
+
+def test_retry_after_checkout_advanced_but_publication_failed(checkout, pi, tmp_path):
+    git, backend, frontend = checkout
+    frontend.write_text(frontend.read_text() + "\n// new default\n")
+    git("commit", "-am", "next")
+    git("switch", "installed")
+    frontend.write_text(
+        frontend.read_text().replace("Seattle Mariners", "Boston Red Sox")
+    )
+    before = frontend.read_bytes()
+    wrapper = tmp_path / "bin/git"
+    original = wrapper.read_text()
+    executable(
+        wrapper, f'"{shutil.which("git")}" "$@"\nif [ "$1" = merge ]; then exit 2; fi'
+    )
+    assert pi("upgrade.sh").returncode != 0
+    assert git("rev-parse", "HEAD") == git("rev-parse", "main")
+    assert frontend.read_bytes() == before
+    wrapper.write_text(original)
+    result = pi("upgrade.sh")
+    assert result.returncode == 0, result.stderr
+    assert "Boston Red Sox" in frontend.read_text()
+    assert "// new default" in frontend.read_text()
+    assert not git("for-each-ref", "refs/scoreboard/upgrade-base")

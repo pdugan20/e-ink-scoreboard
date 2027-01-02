@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 
-def check_frontend(source):
+def check_frontend(source, *, root=Path(__file__).resolve().parents[2]):
     # Playwright bundles a recent Node even on a Pi without npm.
     import playwright
 
@@ -16,7 +16,7 @@ def check_frontend(source):
         raise FileNotFoundError("Node runtime unavailable")
     checker = Path(__file__).with_name("check-frontend.mjs")
     subprocess.run(
-        [node, "--experimental-vm-modules", checker],
+        [node, "--experimental-vm-modules", checker, root],
         input=source,
         text=True,
         capture_output=True,

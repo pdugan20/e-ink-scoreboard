@@ -87,7 +87,7 @@ def settings_transaction(backend, frontend):
     def rollback(backups):
         # Restoring an old inode needs no new temporary file, even on ENOSPC.
         for path, copy in backups.items():
-            if copy.exists() and not copy.samefile(path):
+            if copy.exists() and (not path.exists() or not copy.samefile(path)):
                 os.replace(copy, path)
         # Attempt both restores before syncing. A failed sync leaves the
         # journal in place so the next reader completes the recovery.
@@ -97,7 +97,7 @@ def settings_transaction(backend, frontend):
         _sync_directory(journal.parent)
         discard_backups(backups)
 
-    def publish(*, eink=None, js=None):
+    def publish(*, eink=None, js=None, before_replace=None):
         changes = {
             path: value
             for path, value in zip(paths, (eink, js), strict=True)
@@ -112,6 +112,8 @@ def settings_transaction(backend, frontend):
             for path in changes:
                 os.link(path, backups[path])
                 _sync_directory(path.parent)
+            if before_replace is not None:
+                before_replace()
             for path, value in changes.items():
                 _replace(path, value)
             # Keep the transaction ID through the directory sync. If the

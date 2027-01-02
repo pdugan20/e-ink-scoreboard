@@ -202,3 +202,22 @@ def test_persistent_directory_sync_failure_after_publish_is_recoverable(
     assert app.test_client().get("/api/config").status_code == 200
     assert (backend.read_bytes(), frontend.read_bytes()) == before
     assert set(backend.parent.iterdir()) == {backend, frontend}
+
+
+def test_recover_between_git_removing_and_replacing_a_settings_file(files):
+    from config.settings_store import settings_transaction
+
+    backend, frontend, _ = files
+    before = frontend.read_bytes()
+
+    def interrupt():
+        frontend.unlink()
+        raise InterruptedError
+
+    with (
+        pytest.raises(InterruptedError),
+        settings_transaction(backend, frontend) as publish,
+    ):
+        publish(js="new", before_replace=interrupt)
+    assert app.test_client().get("/api/config").status_code == 200
+    assert frontend.read_bytes() == before

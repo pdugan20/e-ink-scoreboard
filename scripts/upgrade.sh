@@ -42,17 +42,14 @@ cd "$PROJECT_DIR"
 
 echo "[Step 1/5] Pulling latest code..."
 
-# Check for uncommitted changes
-if ! git diff --quiet 2>/dev/null || ! git diff --cached --quiet 2>/dev/null; then
-    echo "[WARN] You have uncommitted changes. Stashing them..."
-    git stash
-    STASHED=true
-else
-    STASHED=false
-fi
-
 BEFORE=$(git rev-parse HEAD)
-git pull --ff-only origin main
+git fetch origin main:refs/remotes/origin/main
+TARGET=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+python=python3
+if [ -x "$VENV_PATH/bin/python" ]; then
+    python="$VENV_PATH/bin/python"
+fi
+PYTHONPATH=src "$python" "$SCRIPT_DIR/upgrade_checkout.py" "$TARGET"
 AFTER=$(git rev-parse HEAD)
 
 if [ "$BEFORE" = "$AFTER" ]; then
@@ -62,12 +59,6 @@ else
     echo ""
     echo "Changes:"
     git log --oneline "$BEFORE..$AFTER" | head -20
-fi
-
-if [ "$STASHED" = true ]; then
-    echo ""
-    echo "[INFO] Restoring stashed changes..."
-    git stash pop || echo "[WARN] Could not restore stashed changes -- resolve manually with 'git stash pop'"
 fi
 
 # ── Step 2: Update dependencies ──────────────────────────────────────
