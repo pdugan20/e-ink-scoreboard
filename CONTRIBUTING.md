@@ -127,6 +127,14 @@ before `make test-browser`. The integration job runs these tests on every PR
 and main push. Files in `tests/browser/` use the `*_browser.py` suffix so the
 regular Python suite can run without installing Chromium.
 
+The settings page serves [HTMX](https://htmx.org/docs/#installing) locally.
+The script in `src/static/vendor/` is the unmodified `dist/htmx.min.js` from
+[`htmx.org@2.0.4`](https://www.npmjs.com/package/htmx.org/v/2.0.4), with
+its license alongside it. When updating, change the versioned filename,
+the integrity hash in `settings.html`, and the two exact file paths in the
+formatter and end-of-file hook. Run `make test-browser` to verify that
+status still updates without internet access.
+
 **Test requirements:**
 
 - All tests must pass before PR approval
