@@ -151,7 +151,7 @@ def take_screenshot(config_json):
         signal.alarm(0)
         # Try to cleanup on error
         try:
-            BrowserCleanup.force_kill_all_browsers()
+            BrowserCleanup.stop_browser_children()
         except Exception:
             pass
         return 1

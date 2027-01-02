@@ -222,16 +222,11 @@ class SubprocessGuardian:
 
             # Set up emergency killer as backup
             def emergency_kill():
-                logger.error(f"EMERGENCY: Force killing hung subprocess {process.pid}")
-                self.kill_process_tree(process.pid)
-                # If critical operation, also clean up browsers
-                if critical_operation:
+                if process.poll() is None:
                     logger.error(
-                        "Critical operation hung - cleaning all browser processes"
+                        f"EMERGENCY: Force killing hung subprocess {process.pid}"
                     )
-                    from display.browser_cleanup import BrowserCleanup
-
-                    BrowserCleanup.force_kill_all_browsers()
+                    self.kill_process_tree(process.pid)
 
             timer = Timer(timeout + 10, emergency_kill)  # Extra 10s grace
             timer.start()
@@ -262,14 +257,10 @@ class SubprocessGuardian:
             except subprocess.TimeoutExpired:
                 logger.error(f"Subprocess {process.pid} timed out after {timeout}s")
 
-                # Try graceful termination first
-                process.terminate()
-                try:
-                    process.wait(timeout=self.KILL_GRACE_PERIOD)
-                except subprocess.TimeoutExpired:
-                    # Force kill
-                    logger.error(f"Force killing subprocess {process.pid}")
-                    self.kill_process_tree(process.pid)
+                # Take the descendant snapshot before the worker can exit and
+                # orphan its Playwright driver or Chromium children.
+                self.kill_process_tree(process.pid)
+                process.wait(timeout=self.KILL_GRACE_PERIOD)
 
                 return False, None, f"Process timed out after {timeout} seconds"
 

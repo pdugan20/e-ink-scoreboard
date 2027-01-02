@@ -200,12 +200,6 @@ def main():
     # Setup comprehensive logging first
     setup_logging(config)
 
-    # Clean up any leftover browser processes on startup
-    from display.browser_cleanup import BrowserCleanup
-
-    logger.info("Cleaning up leftover browser processes")
-    BrowserCleanup.force_kill_all_browsers()
-
     # Override with command line arguments
     if args.interval:
         config["refresh_interval"] = args.interval
