@@ -3,6 +3,8 @@
 // Data loading and management
 import { renderGames, updateHeaderTitle } from './renderer.js';
 
+import { gamePhase } from './constants/mlb-constants.js';
+
 // Test data will be loaded from files
 let mlbTestData = [];
 let mlbScheduledData = [];
@@ -78,15 +80,37 @@ export function loadCFBData() {
   renderGames(cfbTestData, 'cfb');
 }
 
+function showLoadError(message) {
+  const error = document.createElement('div');
+  error.className = 'score-error';
+  error.textContent = message;
+  document.getElementById('games').replaceChildren(error);
+}
+
+function isCompleteGame(game) {
+  if (
+    !['status', 'home_team', 'away_team'].every(
+      (key) => typeof game?.[key] === 'string' && game[key].trim()
+    )
+  )
+    return false;
+  return (
+    gamePhase(game) === 'scheduled' ||
+    [game.away_score, game.home_score].every((score) =>
+      /^\d+$/.test(String(score))
+    )
+  );
+}
+
 export async function fetchLiveData() {
   window.testDate = null;
   const league = 'MLB';
+  let timeoutId;
 
   try {
     // Try to fetch from API with longer timeout for slow Pi
     // Use AbortController if available (modern browsers)
     const fetchOptions = {};
-    let timeoutId;
 
     if (typeof AbortController !== 'undefined') {
       const controller = new AbortController();
@@ -96,15 +120,16 @@ export async function fetchLiveData() {
 
     const response = await fetch(`/api/scores/${league}`, fetchOptions);
 
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-    }
-
     if (response.ok) {
       const responseData = await response.json();
 
       // Handle both wrapped and raw response formats
-      const games = responseData.games || responseData;
+      const games = Array.isArray(responseData)
+        ? responseData
+        : responseData.games;
+      if (!Array.isArray(games) || !games.every(isCompleteGame)) {
+        throw new Error('Incomplete scoreboard');
+      }
       const allGamesFinal = responseData.all_games_final || false;
 
       updateHeaderTitle(league);
@@ -113,17 +138,14 @@ export async function fetchLiveData() {
       // Show error message
       console.error('API returned error:', response.status);
       updateHeaderTitle('Error Loading Scores');
-      document.getElementById('games').innerHTML =
-        '<div style="padding: 20px; text-align: center;">Failed to load scores (HTTP ' +
-        response.status +
-        ')</div>';
+      showLoadError(`Failed to load scores (HTTP ${response.status})`);
     }
   } catch (error) {
-    // Show error message
     console.error('Error fetching scores:', error);
     updateHeaderTitle('Connection Error');
-    document.getElementById('games').innerHTML =
-      '<div style="padding: 20px; text-align: center;">Unable to connect to API server</div>';
+    showLoadError('Unable to connect to API server');
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
 
@@ -136,6 +158,7 @@ export async function loadScreensaverData(feedType) {
     const response = await fetch(url);
     if (response.ok) {
       const data = await response.json();
+      if (!data?.title || !data.image_url) throw new Error('No current story');
       const source = data.feed_source || feedType || 'unknown';
       const headerTitle = data.team
         ? `${data.team} ${source === 'photos' ? 'Photos' : 'News'}`
@@ -144,10 +167,11 @@ export async function loadScreensaverData(feedType) {
       const { renderScreensaver } = await import('./renderer.js');
       renderScreensaver(data);
       console.log(`Loaded screensaver (${source}):`, data.title);
-    } else {
-      console.log('Dev server not running, cannot load screensaver');
+      return;
     }
-  } catch {
-    console.log('Dev server not available, cannot load screensaver');
+  } catch (error) {
+    console.log('Screensaver unavailable:', error);
   }
+  updateHeaderTitle('Team News');
+  showLoadError('No story available for this preview.');
 }

@@ -87,36 +87,28 @@ def take_screenshot(config_json):
 
             # Load page with generous timeout for slow Pi Zero
             logger.info(f"Loading page - {config['web_server_url']}")
-            page.goto(
+            response = page.goto(
                 config["web_server_url"], wait_until="domcontentloaded", timeout=60000
             )
-            logger.info("Page loaded")
+            if response is None or not response.ok:
+                raise RuntimeError("Display page unavailable")
 
-            # Wait for content
-            try:
+            # A network error also renders a visible div. Wait for actual
+            # board content, allowing both score and screensaver requests.
+            page.wait_for_selector(
+                "#games .game-card, #games .game-pill, #games .no-games-message, "
+                "#games .screensaver-container, #games .score-error",
+                timeout=35000,
+            )
+            if page.query_selector("#games .score-error"):
+                raise RuntimeError("Unable to load scores")
+
+            if page.query_selector(".screensaver-container"):
                 page.wait_for_selector(
-                    ".game-card, .game-pill, #games > div", timeout=20000
+                    ".screensaver-container[data-image-loaded='true']",
+                    timeout=15000,
                 )
-                logger.info("Game content detected")
-            except Exception:
-                logger.warning("No game content found - waiting for JS")
-                page.wait_for_timeout(10000)
-
-            # Wait for screensaver background image to load if present
-            try:
-                screensaver_container = page.query_selector(".screensaver-container")
-                if screensaver_container:
-                    logger.info("Screensaver detected - waiting for background image")
-                    # Wait for the image to be loaded (signaled by data attribute)
-                    page.wait_for_selector(
-                        ".screensaver-container[data-image-loaded='true']",
-                        timeout=15000,
-                    )
-                    logger.info("Screensaver background image loaded")
-                    # Extra wait to ensure image is fully rendered
-                    page.wait_for_timeout(1000)
-            except Exception as e:
-                logger.warning(f"Screensaver image wait timeout: {e}")
+                page.wait_for_timeout(1000)
 
             # Take screenshot
             page.screenshot(path=config["screenshot_path"], full_page=False)

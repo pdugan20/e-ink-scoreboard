@@ -553,6 +553,7 @@ body.eink-optimized .game-pill.dynamic-colors .out-dot.dynamic.filled {
 }
 
 /* No games message */
+.score-error,
 .no-games-message {
   position: absolute;
   top: 50%;
