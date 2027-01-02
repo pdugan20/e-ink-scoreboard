@@ -1,0 +1,117 @@
+"""Faults and concurrent edits at the settings boundary."""
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+import pytest
+
+from api import config_api as config
+from dev_server import app
+
+
+@pytest.fixture
+def files(tmp_path, monkeypatch):
+    backend, frontend = tmp_path / "eink_config.json", tmp_path / "config.js"
+    backend.write_bytes(Path(config.EINK_CONFIG_PATH).read_bytes())
+    frontend.write_bytes(Path(config.JS_CONFIG_PATH).read_bytes())
+    monkeypatch.setattr(config, "EINK_CONFIG_PATH", str(backend))
+    monkeypatch.setattr(config, "JS_CONFIG_PATH", str(frontend))
+    with patch.object(config, "_restart_display_service", return_value=True) as restart:
+        yield backend, frontend, restart
+
+
+def save(data):
+    return app.test_client().post("/api/config", json=data)
+
+
+def test_read_only_second_file_leaves_both_untouched(files):
+    backend, frontend, restart = files
+    before = backend.read_bytes(), frontend.read_bytes()
+    frontend.chmod(0o444)
+    assert save({"screensaver_mode": "off", "refresh_interval": 120}).status_code == 500
+    assert (backend.read_bytes(), frontend.read_bytes()) == before
+    restart.assert_not_called()
+
+
+def test_short_write_does_not_destroy_config(files):
+    backend, _, restart = files
+    before = backend.read_bytes()
+
+    def disk_full(config, stream, **kwargs):
+        stream.write("{")
+        raise OSError("disk full")
+
+    with patch("api.config_api.json.dump", side_effect=disk_full):
+        assert save({"refresh_interval": 120}).status_code == 500
+    assert backend.read_bytes() == before
+    restart.assert_not_called()
+    assert save({"refresh_interval": 120}).status_code == 200
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_second_publish_failure_rolls_back(files, monkeypatch, interrupted):
+    backend, frontend, restart = files
+    before = backend.read_bytes(), frontend.read_bytes()
+    replace = os.replace
+
+    def fail_frontend(source, target):
+        if Path(target) == frontend:
+            if interrupted:
+                raise KeyboardInterrupt
+            raise OSError("write unavailable")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", fail_frontend)
+    if interrupted:
+        with pytest.raises(KeyboardInterrupt):
+            save({"screensaver_mode": "off"})
+        # The next reader must recover before merging the two files.
+        assert app.test_client().get("/api/config").status_code == 200
+    else:
+        assert save({"screensaver_mode": "off"}).status_code == 500
+    assert (backend.read_bytes(), frontend.read_bytes()) == before
+    restart.assert_not_called()
+    assert set(backend.parent.iterdir()) == {backend, frontend}
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ({"refresh_interval": 120}, {"screensaver_feed_type": "photos"}),
+        ({"show_standings": True}, {"eink_optimized_contrast": False}),
+    ],
+)
+def test_overlapping_partial_saves_are_serialized(files, first, second):
+    backend, frontend, _ = files
+    reader = "read_eink_config" if "refresh_interval" in first else "read_js_config"
+    original_read = getattr(config, reader)
+    started, resume = Event(), Event()
+
+    def pause_first_reader():
+        current = original_read()
+        if not started.is_set():
+            started.set()
+            assert resume.wait(3)
+        return current
+
+    with (
+        patch.object(config, reader, side_effect=pause_first_reader),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        a = pool.submit(save, first)
+        assert started.wait(3)
+        b = pool.submit(save, second)
+        try:
+            b.result(timeout=0.2)
+        except TimeoutError:
+            pass
+        finally:
+            resume.set()
+        assert a.result().status_code == b.result().status_code == 200
+
+    data = app.test_client().get("/api/config").get_json()
+    assert (first | second).items() <= data.items()
+    assert set(backend.parent.iterdir()) == {backend, frontend}
