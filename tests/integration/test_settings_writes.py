@@ -163,3 +163,42 @@ def test_ordinary_reads_leave_previous_user_backups_alone(files):
     backup.write_text("user backup")
     assert app.test_client().get("/api/config").status_code == 200
     assert backup.read_text() == "user backup"
+
+
+@pytest.mark.parametrize("interrupt_restore", [False, True])
+def test_persistent_directory_sync_failure_after_publish_is_recoverable(
+    files, interrupt_restore
+):
+    from config import settings_store
+
+    backend, frontend, restart = files
+    before = backend.read_bytes(), frontend.read_bytes()
+    sync = settings_store._sync_directory
+    replace = os.replace
+    failed = False
+
+    def reject_sync(directory):
+        nonlocal failed
+        if failed or (
+            frontend.read_bytes() != before[1]
+            and not list(backend.parent.glob("*.scoreboard-pending"))
+        ):
+            failed = True
+            raise OSError("cannot sync")
+        sync(directory)
+
+    def replace_file(source, target):
+        if failed and interrupt_restore and Path(target) == frontend:
+            raise OSError("restore interrupted")
+        replace(source, target)
+
+    with (
+        patch.object(settings_store, "_sync_directory", side_effect=reject_sync),
+        patch("os.replace", side_effect=replace_file),
+    ):
+        assert save({"screensaver_mode": "off"}).status_code == 500
+    assert failed
+    restart.assert_not_called()
+    assert app.test_client().get("/api/config").status_code == 200
+    assert (backend.read_bytes(), frontend.read_bytes()) == before
+    assert set(backend.parent.iterdir()) == {backend, frontend}

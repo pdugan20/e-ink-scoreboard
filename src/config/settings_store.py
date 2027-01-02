@@ -55,6 +55,7 @@ def settings_transaction(backend, frontend):
     backend, frontend = Path(backend), Path(frontend)
     journal = backend.with_name(f".{backend.name}.scoreboard-pending")
 
+    committed = journal.with_suffix(".scoreboard-committed")
     paths = (backend, frontend)
 
     def backup_paths(key):
@@ -71,7 +72,10 @@ def settings_transaction(backend, frontend):
         for path, copy in backups.items():
             if copy.exists() and not copy.samefile(path):
                 os.replace(copy, path)
-                _sync_directory(path.parent)
+        # Attempt both restores before syncing. A failed sync leaves the
+        # journal in place so the next reader completes the recovery.
+        for directory in {path.parent for path in paths}:
+            _sync_directory(directory)
         journal.unlink(missing_ok=True)
         _sync_directory(journal.parent)
         discard_backups(backups)
@@ -93,15 +97,20 @@ def settings_transaction(backend, frontend):
                 _sync_directory(path.parent)
             for path, value in changes.items():
                 _replace(path, value)
-            journal.unlink()
+            # Keep the transaction ID through the directory sync. If the
+            # sync fails, put the marker back before touching either file.
+            os.replace(journal, committed)
             _sync_directory(journal.parent)
         except Exception:
+            if committed.exists():
+                os.replace(committed, journal)
             rollback(backups)
             raise
 
-        # The commit is durable. Never roll back a committed change for a leftover backup.
+        # Retain the commit marker if cleanup needs another attempt.
         try:
             discard_backups(backups)
+            committed.unlink()
         except OSError:
             logging.exception("Could not remove old settings backups")
 
@@ -112,6 +121,9 @@ def settings_transaction(backend, frontend):
         fcntl.flock(fd, fcntl.LOCK_EX)
         if journal.exists():
             rollback(backup_paths(UUID(journal.read_text())))
+        if committed.exists():
+            discard_backups(backup_paths(UUID(committed.read_text())))
+            committed.unlink()
         yield publish
     finally:
         os.close(fd)
