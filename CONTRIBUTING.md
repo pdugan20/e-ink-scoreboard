@@ -7,8 +7,20 @@
 **Python dependencies:**
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -r requirements-test.txt
+bash scripts/install-browser.sh
 ```
+
+Both the development and Pi installs include `requirements-runtime.txt`.
+Change the browser version in `requirements-browser.txt`. Keep the full
+hitherdither revision in the shared runtime file.
+
+For runtime changes, run `bash scripts/update-pi-constraints.sh` with
+[uv](https://docs.astral.sh/uv/pip/compile/) and commit the generated
+`requirements-pi-constraints.txt`. The Pi install uses these pins on
+64-bit Bookworm with Python 3.11 and Trixie with Python 3.13. Run
+`pytest tests/unit/test_runtime_dependencies.py` to check both sets
+and exercise the display palette without connecting a panel.
 
 **JavaScript dependencies:**
 

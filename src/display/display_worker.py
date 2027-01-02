@@ -14,15 +14,7 @@ import sys
 # Add parent directory to path so we can import display module
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Configure logging - simple format since parent adds [WORKER] prefix
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(message)s",
-    force=True,
-)
 logger = logging.getLogger(__name__)
-
-logger.info("Display worker process started")
 
 
 def timeout_handler(signum, frame):
@@ -109,11 +101,9 @@ def _apply_dithering(img, inky, saturation):
             import hitherdither
 
             hither_palette = hitherdither.palette.Palette(palette)
-            dithered = hitherdither.ordered.bayer.bayer_dithering(
-                img, hither_palette, thresholds=[64, 64, 64], order=8
-            )
+            dithered = _bayer_rgb(img, hither_palette)
             logger.info(f"Applied Bayer dithering with {len(palette)} colors")
-            return dithered.convert("RGB")
+            return dithered
         except ImportError:
             # Fallback to Pillow quantization
             dithered = img.quantize(colors=6, dither=Image.Dither.FLOYDSTEINBERG)
@@ -125,7 +115,32 @@ def _apply_dithering(img, inky, saturation):
         return img
 
 
+def _bayer_rgb(image, palette):
+    """Keep the 8×8 Bayer offsets without using Pillow’s private palette API."""
+    import numpy as np
+    from PIL import Image
+
+    ranks = np.zeros((1, 1))
+    for _ in range(3):
+        prior = 4 * ranks
+        ranks = np.block([[prior, prior + 2], [prior + 3, prior + 1]])
+    offsets = (ranks + 1) / 65 * 64
+    pixels = np.asarray(image)
+    result = np.empty_like(pixels)
+    columns = np.arange(image.width) % 8
+    # Bound the palette distance array on the 512 MiB Pi.
+    for start in range(0, image.height, 32):
+        block = pixels[start : start + 32]
+        rows = np.arange(len(block))[:, None] % 8
+        adjusted = block + offsets[rows, columns, None]
+        indices = palette.image_closest_colour(adjusted)
+        result[start : start + len(block)] = palette.render(indices)
+    return Image.fromarray(result)
+
+
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
+    logger.info("Display worker process started")
     if len(sys.argv) != 2:
         print("Usage: display_worker.py <config_json>", file=sys.stderr)
         sys.exit(1)
