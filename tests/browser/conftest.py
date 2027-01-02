@@ -1,10 +1,26 @@
 """Loopback scoreboard for tests that launch the installed Chromium shell."""
 
+import shutil
 import threading
+from pathlib import Path
 
 import pytest
 
 import dev_server
+from api import auth, config_api
+
+
+@pytest.fixture(autouse=True)
+def browser_settings(monkeypatch, tmp_path):
+    """Keep browser reads, saves and recovery away from the user's files."""
+    monkeypatch.setattr(auth, "PASSWORD_FILE", tmp_path / "no-password")
+    src = Path(__file__).resolve().parents[2] / "src"
+    backend = shutil.copyfile(src / "eink_config.json", tmp_path / "settings.json")
+    frontend = shutil.copyfile(src / "static/js/config.js", tmp_path / "config.js")
+    monkeypatch.setattr(config_api, "EINK_CONFIG_PATH", str(backend))
+    monkeypatch.setattr(config_api, "JS_CONFIG_PATH", str(frontend))
+    monkeypatch.setattr(config_api, "_restart_display_service", lambda: True)
+    return backend, frontend
 
 
 @pytest.fixture(scope="session")
