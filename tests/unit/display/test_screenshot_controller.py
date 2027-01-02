@@ -5,36 +5,11 @@ Tests initialization, platform detection, and process management.
 Complex Playwright browser automation is tested in integration suite.
 """
 
-import sys
 from unittest.mock import Mock, mock_open, patch
 
 import pytest
 
-# Create proper mock modules to avoid pytest plugin discovery issues
-config_mock = type(sys)("config")
-config_mock.memory_config = type(sys)("memory_config")
-config_mock.memory_config.MEMORY_MINIMUM_MB = 100
-config_mock.memory_config.MEMORY_RECOMMENDED_MB = 200
-config_mock.memory_config.BROWSER_JS_HEAP_MB = 50
-
-utils_mock = type(sys)("utils")
-utils_mock.logging_config = type(sys)("logging_config")
-utils_mock.logging_config.log_before_screenshot = Mock()
-utils_mock.logging_config.log_after_screenshot = Mock()
-utils_mock.logging_config.log_browser_cleanup = Mock()
-
-display_mock = type(sys)("display")
-display_mock.browser_cleanup = type(sys)("browser_cleanup")
-display_mock.browser_cleanup.BrowserCleanup = Mock()
-
-sys.modules["config"] = config_mock
-sys.modules["config.memory_config"] = config_mock.memory_config
-sys.modules["utils"] = utils_mock
-sys.modules["utils.logging_config"] = utils_mock.logging_config
-sys.modules["display"] = display_mock
-sys.modules["display.browser_cleanup"] = display_mock.browser_cleanup
-
-from src.display.screenshot_controller import ScreenshotController  # noqa: E402
+from src.display.screenshot_controller import ScreenshotController
 
 
 @pytest.mark.unit

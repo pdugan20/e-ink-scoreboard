@@ -11,7 +11,7 @@ import pytest
 import requests
 from freezegun import freeze_time
 
-import src.config.game_status as game_status_module
+import config.game_status as game_status_module
 from src.display.game_checker import GameChecker, load_game_status_config
 
 
@@ -19,9 +19,10 @@ from src.display.game_checker import GameChecker, load_game_status_config
 class TestLoadGameStatusConfig:
     """Tests for loading game status configuration"""
 
-    def setup_method(self):
+    @pytest.fixture(autouse=True)
+    def reset_cache(self, monkeypatch):
         """Clear the module-level cache before each test."""
-        game_status_module._config_cache = None
+        monkeypatch.setattr(game_status_module, "_config_cache", None)
 
     def test_load_game_status_config_success(self):
         """Test successful loading of game status config"""
@@ -34,11 +35,14 @@ class TestLoadGameStatusConfig:
         }
         """
 
-        with patch("src.config.game_status.open", mock_open(read_data=mock_config)):
+        with patch.object(
+            game_status_module, "open", mock_open(read_data=mock_config), create=True
+        ) as read:
             # Act
             config = load_game_status_config()
 
         # Assert
+        read.assert_called_once()
         assert "activeGameStatuses" in config
         assert "in progress" in config["activeGameStatuses"]
         assert "scheduledGameStatuses" in config
@@ -442,7 +446,7 @@ class TestGetFallbackGameState:
         state = checker._get_fallback_game_state("2024-09-15")
 
         # Assert
-        assert state == cached_state
+        assert state == {**cached_state, "unavailable": True}
         assert state["has_active_games"] is True
 
     @freeze_time("2024-09-16 12:00:00")
@@ -711,3 +715,72 @@ class TestWrappedApiResponse:
         state = checker.get_game_state()
         assert state["has_any_games"] is True
         assert len(state["active_games"]) == 1
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not json",
+        "{}",
+        '{"games":{}}',
+        '{"games":null}',
+        '{"games":[{"status":"Final"}]}',
+        '{"games":[{}]}',
+    ],
+)
+def test_malformed_success_opens_circuit_after_three_failures(requests_mock, payload):
+    checker = GameChecker("http://localhost:5000/display")
+    requests_mock.get("http://localhost:5000/api/scores/MLB", text=payload)
+    for _ in range(4):
+        checker.get_game_state()
+    assert requests_mock.call_count == 3
+    assert checker._api_failure_count == 3
+    assert checker._circuit_open_until > time.time()
+
+
+def test_display_query_is_never_part_of_the_api_path(requests_mock):
+    checker = GameChecker("http://localhost:5120/display?mode=test#card")
+    requests_mock.get(
+        "http://localhost:5120/api/scores/MLB",
+        json={
+            "games": [
+                {"status": "Top 9th", "home_team": "Mariners", "away_team": "Twins"}
+            ]
+        },
+    )
+    requests_mock.get(
+        "http://localhost:5120/api/screensaver/mlb",
+        json={"title": "Recap", "image_url": "pic.jpg"},
+    )
+    assert checker.check_active_games()
+    assert checker.check_screensaver_eligible()
+
+
+def test_upstream_outage_keeps_last_good_slate_marked_unavailable(requests_mock):
+    checker = GameChecker("http://localhost:5000/display")
+    requests_mock.get(
+        "http://localhost:5000/api/scores/MLB",
+        [
+            {
+                "json": {
+                    "games": [
+                        {
+                            "status": "Top 7th",
+                            "home_team": "Mariners",
+                            "away_team": "Twins",
+                        }
+                    ]
+                }
+            },
+            {"status_code": 503},
+            {"json": {"games": []}},
+        ],
+    )
+    with freeze_time("2026-04-05 13:00") as clock:
+        previous = checker.get_game_state()
+        clock.tick(31)
+        outage = checker.get_game_state()
+        assert outage.get("unavailable") is True
+        assert outage["games"] == previous["games"]
+        assert not previous.get("unavailable")
+        assert checker.get_game_state()["games"] == []

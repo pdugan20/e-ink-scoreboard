@@ -81,6 +81,7 @@ class WatchdogMonitor:
         self.last_restart = datetime.now() - timedelta(hours=1)
         self.consecutive_failures = 0
         self.idle = False
+        self.waiting_for_scores = False
         self.frozen_indicators = set()
         self.startup_time = time.time()
 
@@ -131,6 +132,7 @@ class WatchdogMonitor:
     def check_heartbeat(self) -> bool:
         """Check if heartbeat file is being updated."""
         self.idle = False
+        self.waiting_for_scores = False
         try:
             if not os.path.exists(HEARTBEAT_PATH):
                 logger.warning("No heartbeat file found")
@@ -147,6 +149,9 @@ class WatchdogMonitor:
             # Older displays wrote only a timestamp.
             if isinstance(heartbeat, dict):
                 self.idle = heartbeat.get("idle_until", 0) > time.time()
+                self.waiting_for_scores = self.idle and heartbeat.get(
+                    "waiting_for_scores", False
+                )
             return True
         except Exception as e:
             logger.error(f"Heartbeat check failed: {e}")
@@ -155,6 +160,8 @@ class WatchdogMonitor:
     def check_screenshot_age(self) -> bool:
         """Check if screenshot is being updated."""
         try:
+            if self.waiting_for_scores:
+                return True  # A cold start during an outage has no image yet.
             modified = os.path.getmtime(self.screenshot_path)
             if self.idle:
                 return True
