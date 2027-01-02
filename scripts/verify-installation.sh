@@ -110,7 +110,7 @@ else
 fi
 
 # Check core Python packages
-for pkg in flask requests playwright psutil pytz feedparser; do
+for pkg in flask waitress requests playwright psutil pytz feedparser; do
     if $PYTHON -c "import $pkg" 2>/dev/null; then
         check_pass "Python package: $pkg"
     else

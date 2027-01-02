@@ -24,6 +24,7 @@ requests==2.34.2 ; sys_platform == 'linux' and platform_machine == 'aarch64' and
 smbus2==0.6.1 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'
 spidev==3.8 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'
 urllib3==2.8.1 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'
+waitress==3.0.2 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'
 werkzeug==3.1.9 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.11'
 
 # Trixie
@@ -51,4 +52,5 @@ requests==2.34.2 ; sys_platform == 'linux' and platform_machine == 'aarch64' and
 smbus2==0.6.1 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'
 spidev==3.8 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'
 urllib3==2.8.1 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'
+waitress==3.0.2 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'
 werkzeug==3.1.9 ; sys_platform == 'linux' and platform_machine == 'aarch64' and python_version == '3.13'

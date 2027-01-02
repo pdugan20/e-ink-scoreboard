@@ -5,6 +5,7 @@ pytz>=2025.1
 Pillow>=12.3.0
 flask>=3.1.3
 flask-cors>=6.0.5
+waitress>=3.0.2
 feedparser>=6.0.14
 psutil>=7.2.2
 hitherdither @ git+https://github.com/hbldh/hitherdither.git@a116d588e7769adbf59c77ed675988c72f14a88c

@@ -120,9 +120,16 @@ sudo journalctl -u sports-server.service --since "1 hour ago"
 - **Restart Policy**: Always restarts on failure
 - **Restart Delay**: 10 seconds
 - **Memory Limit**: 150M
-- **Purpose**: Runs Flask web server on port 5001 in production mode
+- **Purpose**: Serves the Flask app on port 5001 through Waitress
 - **Provides**: API endpoints, display page, settings panel
-- **Created**: Dynamically during installation (not a template file)
+- **Unit template**: [sports-server.service](../services/sports-server.service)
+
+The production command uses one [Waitress process](https://flask.palletsprojects.com/en/stable/deploying/waitress/)
+with [four threads](https://docs.pylonsproject.org/projects/waitress/en/stable/arguments.html#threads).
+Each request shares the same preview queue, settings edit history and update
+lock. Keep one process until those can coordinate across processes. Running
+`python src/dev_server.py` without `--production` still starts Flask with
+development reload enabled.
 
 ### Sports Display Service
 

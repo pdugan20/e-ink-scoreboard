@@ -232,6 +232,20 @@ class TestRootEndpoint:
 class TestDisplayEndpoint:
     """Integration tests for /display endpoint"""
 
+    @pytest.mark.parametrize(
+        ("path", "mime"),
+        [
+            ("/assets/logos/leagues/mlb.png", "image/png"),
+            ("/config/game-status-config.json", "application/json"),
+            ("/static/test-data/mlb-all-final.json", "application/json"),
+        ],
+    )
+    def test_imported_app_serves_display_assets(self, client, path, mime):
+        with client.get(path) as response:
+            assert response.status_code == 200
+            assert response.mimetype == mime
+            assert response.data
+
     def test_display_endpoint_returns_html(self, client):
         """Test that display endpoint returns HTML"""
         # Act

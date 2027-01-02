@@ -10,14 +10,6 @@ from flask import send_from_directory
 def setup_static_routes(app):
     """Setup static file serving routes"""
 
-    @app.route("/static/<path:filename>")
-    def static_files(filename):
-        """Serve static files"""
-        # Get absolute path relative to src directory
-        src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        static_path = os.path.join(src_dir, "static")
-        return send_from_directory(static_path, filename)
-
     @app.route("/static/test-data/<filename>")
     def test_data_files(filename):
         """Serve test data files"""
