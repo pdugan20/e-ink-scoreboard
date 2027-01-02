@@ -206,7 +206,7 @@ class TestMLBGames:
 
         # Arrange - Mock scheduled game
         today = datetime.now().strftime("%Y-%m-%d")
-        game_time = "2024-09-15T19:05:00Z"  # 7:05 PM ET (3:05 PM ET after -4 hours)
+        game_time = "2024-09-15T19:05:00Z"
 
         games_response = {
             "dates": [
@@ -247,7 +247,7 @@ class TestMLBGames:
         assert game["home_team"] == "Los Angeles Angels"
         assert game["away_score"] == 0
         assert game["home_score"] == 0
-        assert "PM ET" in game["status"]
+        assert game["status"] == "3:05 PM ET"
         assert "bases" not in game  # No bases for scheduled games
         assert "outs" not in game
 
@@ -323,7 +323,7 @@ class TestMLBGames:
         assert games == []
 
     def test_fetch_mlb_games_api_failure(self, requests_mock):
-        """Test that games API failure returns empty list"""
+        """Test that games API failure reports unavailability"""
         # Arrange
         current_year = datetime.now().year
         requests_mock.get(
@@ -337,11 +337,8 @@ class TestMLBGames:
             status_code=500,
         )
 
-        # Act
-        games = fetch_mlb_games()
-
-        # Assert
-        assert games == []
+        with pytest.raises(requests.RequestException):
+            fetch_mlb_games()
 
 
 @pytest.mark.unit
@@ -436,7 +433,7 @@ class TestNFLGames:
         assert len(games) == 1
         game = games[0]
         # Status gets converted to game time format (e.g., "8:15 PM ET")
-        assert "PM ET" in game["status"] or "AM ET" in game["status"]
+        assert game["status"] == "4:15 PM ET"
 
     def test_fetch_nfl_games_limits_to_six(self, requests_mock):
         """Test that NFL games are limited to 6"""
@@ -476,26 +473,20 @@ class TestNFLGames:
         assert len(games) == 6
 
     def test_fetch_nfl_games_api_failure(self, requests_mock):
-        """Test that NFL API failure returns empty list"""
+        """Test that NFL API failure reports unavailability"""
         # Arrange
         requests_mock.get(f"{NFL_API_BASE}/scoreboard", status_code=500)
 
-        # Act
-        games = fetch_nfl_games()
-
-        # Assert
-        assert games == []
+        with pytest.raises(requests.RequestException):
+            fetch_nfl_games()
 
     def test_fetch_nfl_games_timeout(self, requests_mock):
-        """Test that NFL API timeout returns empty list"""
+        """Test that NFL API timeout reports unavailability"""
         # Arrange
         requests_mock.get(f"{NFL_API_BASE}/scoreboard", exc=requests.exceptions.Timeout)
 
-        # Act
-        games = fetch_nfl_games()
-
-        # Assert
-        assert games == []
+        with pytest.raises(requests.RequestException):
+            fetch_nfl_games()
 
     def test_fetch_nfl_games_empty_response(self, requests_mock):
         """Test handling of empty NFL API response"""
@@ -554,3 +545,87 @@ class TestCheckAllGamesFinal:
             {"status": "7:05 PM ET"},
         ]
         assert check_all_games_final(games) is False
+
+
+def test_mlb_incomplete_schedule_preserves_other_games(
+    requests_mock, mock_mlb_api_response
+):
+    today = datetime.now().strftime("%Y-%m-%d")
+    requests_mock.get(f"{MLB_API_BASE}/standings", json={"records": []})
+    games = mock_mlb_api_response["dates"][0]["games"]
+    games.append({**games[0], "status": {"detailedState": "Scheduled"}})
+    games.append({"teams": None})
+    requests_mock.get(
+        f"{MLB_API_BASE}/schedule/games/?sportId=1&date={today}&hydrate=linescore",
+        json=mock_mlb_api_response,
+    )
+    parsed = fetch_mlb_games()
+    assert [g["status"] for g in parsed] == ["Final", "Scheduled"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"competitions": []},
+        {"competitions": None},
+        {"status": {"type": {"description": "Scheduled"}}},
+    ],
+)
+def test_nfl_incomplete_event_preserves_valid_sibling(
+    requests_mock, mock_nfl_api_response, bad
+):
+    events = mock_nfl_api_response["events"]
+    events.insert(0, {**events[0], **bad})
+    requests_mock.get(f"{NFL_API_BASE}/scoreboard", json=mock_nfl_api_response)
+    assert any(
+        g["home_team"] == "Buffalo Bills" and g["status"] == "Q3 8:42"
+        for g in fetch_nfl_games()
+    )
+
+
+def test_winter_schedule_uses_standard_time(
+    requests_mock, mock_mlb_api_response, mock_nfl_api_response
+):
+    instant = "2026-02-25T20:05:00Z"
+    game = mock_mlb_api_response["dates"][0]["games"][0]
+    game.update(gameDate=instant, status={"detailedState": "Scheduled"})
+    event = mock_nfl_api_response["events"][0]
+    event.update(date=instant, status={"type": {"description": "Scheduled"}})
+    requests_mock.get(f"{MLB_API_BASE}/standings", json={"records": []})
+    requests_mock.get(f"{MLB_API_BASE}/schedule/games/", json=mock_mlb_api_response)
+    requests_mock.get(f"{NFL_API_BASE}/scoreboard", json=mock_nfl_api_response)
+    for parsed in (fetch_mlb_games(), fetch_nfl_games()):
+        assert parsed[0]["status"] == "3:05 PM ET"
+        assert parsed[0]["start_time"] == instant
+
+
+def test_mlb_bad_fields_do_not_poison_complete_cards(
+    requests_mock, mock_mlb_api_response
+):
+    day = mock_mlb_api_response["dates"][0]
+    game = day["games"][0]
+    day["games"].extend(
+        [
+            {**game, "status": {"detailedState": " "}},
+            {**game, "teams": {**game["teams"], "away": {"team": {"name": 123}}}},
+            {
+                **game,
+                "teams": {
+                    **game["teams"],
+                    "home": {**game["teams"]["home"], "score": None},
+                },
+            },
+        ]
+    )
+    requests_mock.get(f"{MLB_API_BASE}/standings", json={"records": []})
+    requests_mock.get(f"{MLB_API_BASE}/schedule/games/", json=mock_mlb_api_response)
+    assert [g["status"] for g in fetch_mlb_games()] == ["Final"]
+
+
+def test_mlb_bad_date_does_not_discard_a_valid_day(
+    requests_mock, mock_mlb_api_response
+):
+    mock_mlb_api_response["dates"].append({"games": None})
+    requests_mock.get(f"{MLB_API_BASE}/standings", json={"records": []})
+    requests_mock.get(f"{MLB_API_BASE}/schedule/games/", json=mock_mlb_api_response)
+    assert [g["status"] for g in fetch_mlb_games()] == ["Final"]

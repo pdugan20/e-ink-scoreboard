@@ -9,6 +9,7 @@ import glob
 import logging
 import os
 
+import requests
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
 
@@ -244,6 +245,11 @@ def get_scores(league):
             )
         else:
             return jsonify({"error": "Invalid league"}), 400
+    except requests.RequestException as e:
+        logger.warning("Score source unavailable: %s", e)
+        return jsonify(
+            games=[], all_games_final=False, error="Scores temporarily unavailable"
+        ), 503
     except Exception as e:
         logger.error(f"Error fetching scores: {e}")
         return jsonify({"error": str(e)}), 500
