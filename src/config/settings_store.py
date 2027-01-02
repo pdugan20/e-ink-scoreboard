@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import stat
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
@@ -69,7 +69,26 @@ def settings_transaction(backend, frontend):
     The previous contents remain available until both renames are durable.
     A reader after an interruption restores the last committed pair first.
     """
-    backend, frontend = Path(backend), Path(frontend)
+    backend, frontend = Path(backend).absolute(), Path(frontend).absolute()
+    backends = {backend}
+    if frontend == JS_PATH:
+        # An upgrade always edits the tracked pair, while a running server
+        # may use an external JSON file. Recover both before reading config.js.
+        backends.update((SRC / "eink_config.json", runtime_path()))
+
+    # Lock stable directories in the same order even across file replacements.
+    with ExitStack() as locks:
+        for directory in sorted({p.parent.resolve() for p in backends | {frontend}}):
+            fd = os.open(directory, os.O_RDONLY)
+            locks.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        for other in backends - {backend}:
+            _recover_pair(other, frontend)
+        yield _recover_pair(backend, frontend)
+
+
+def _recover_pair(backend, frontend):
+    """Recover a locked pair and return its publisher."""
     journal = backend.with_name(f".{backend.name}.scoreboard-pending")
 
     committed = journal.with_suffix(".scoreboard-committed")
@@ -87,7 +106,7 @@ def settings_transaction(backend, frontend):
     def rollback(backups):
         # Restoring an old inode needs no new temporary file, even on ENOSPC.
         for path, copy in backups.items():
-            if copy.exists() and not copy.samefile(path):
+            if copy.exists() and (not path.exists() or not copy.samefile(path)):
                 os.replace(copy, path)
         # Attempt both restores before syncing. A failed sync leaves the
         # journal in place so the next reader completes the recovery.
@@ -97,7 +116,7 @@ def settings_transaction(backend, frontend):
         _sync_directory(journal.parent)
         discard_backups(backups)
 
-    def publish(*, eink=None, js=None):
+    def publish(*, eink=None, js=None, before_replace=None):
         changes = {
             path: value
             for path, value in zip(paths, (eink, js), strict=True)
@@ -112,6 +131,8 @@ def settings_transaction(backend, frontend):
             for path in changes:
                 os.link(path, backups[path])
                 _sync_directory(path.parent)
+            if before_replace is not None:
+                before_replace()
             for path, value in changes.items():
                 _replace(path, value)
             # Keep the transaction ID through the directory sync. If the
@@ -131,16 +152,9 @@ def settings_transaction(backend, frontend):
         except OSError:
             logging.exception("Could not remove old settings backups")
 
-    # Locking the file itself would leave a waiter holding the old inode
-    # as soon as the first writer replaces it.
-    fd = os.open(backend.parent, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        if journal.exists():
-            rollback(backup_paths(UUID(journal.read_text())))
-        if committed.exists():
-            discard_backups(backup_paths(UUID(committed.read_text())))
-            committed.unlink()
-        yield publish
-    finally:
-        os.close(fd)
+    if journal.exists():
+        rollback(backup_paths(UUID(journal.read_text())))
+    if committed.exists():
+        discard_backups(backup_paths(UUID(committed.read_text())))
+        committed.unlink()
+    return publish

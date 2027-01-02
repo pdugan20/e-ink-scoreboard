@@ -1,8 +1,10 @@
 // Link the same imports the display uses, without evaluating the app or settings.
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
 
-const entry = new URL('../static/js/main.js', import.meta.url);
+const entry = pathToFileURL(resolve(process.argv[2], 'src/static/js/main.js'));
 const settings = new URL('config.js', entry).href;
 const modules = new Map();
 
