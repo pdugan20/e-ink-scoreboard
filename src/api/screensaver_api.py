@@ -12,10 +12,9 @@ logger = logging.getLogger(__name__)
 
 
 def get_favorite_teams_from_config():
-    """Parse the JavaScript config file to extract favorite teams"""
+    """Read the same favorite teams as the browser."""
     try:
-        with open(config_api.JS_CONFIG_PATH) as source:
-            return config_api.parse_favorites(source.read())
+        return config_api.parse_favorites(config_api.display_module())
     except Exception as e:
         logger.error(f"Error parsing favorite teams from config: {e}")
         return {}
@@ -24,7 +23,6 @@ def get_favorite_teams_from_config():
 def get_screensaver_data(league, feed_type="news"):
     """Fetch screensaver article for favorite team in specified league."""
     try:
-        # Get favorite teams from the JavaScript config file
         favorite_teams_config = get_favorite_teams_from_config()
         favorite_teams = favorite_teams_config.get(league.lower(), [])
 

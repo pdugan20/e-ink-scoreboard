@@ -2,7 +2,7 @@
 Configuration API endpoints for reading and writing scoreboard settings.
 
 Provides GET/POST /api/config for the web settings panel.
-Reads and writes to both eink_config.json (backend) and config.js (frontend).
+Supports the original settings pair and an imported, self-contained JSON file.
 """
 
 import json
@@ -14,7 +14,7 @@ from collections import OrderedDict
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 from api.auth import login_required, validate_csrf_token
 from config.settings_store import JS_PATH, runtime_path, settings_transaction
@@ -75,6 +75,40 @@ FRONTEND_FIELDS = {
     "show_standings",
     "screensaver_mode",
 }
+DISPLAY_KEY = "scoreboard_display"
+DISPLAY_FIELDS = FRONTEND_FIELDS - {"screensaver_mode", "show_screensaver"}
+
+
+def display_preferences(document):
+    """Return the imported preferences, or None for the original file pair."""
+    if DISPLAY_KEY not in document:
+        return None
+    stored = document[DISPLAY_KEY]
+    if (
+        not isinstance(stored, dict)
+        or stored.keys() != DISPLAY_FIELDS | {"version"}
+        or type(stored["version"]) is not int
+        or stored["version"] != 1
+    ):
+        raise ValueError("Incomplete or unsupported display settings")
+    # The scheduler owns the mode. A second flag could disagree with it.
+    mode = document.get("screensaver_mode")
+    values = {key: stored[key] for key in DISPLAY_FIELDS}
+    values.update(screensaver_mode=mode, show_screensaver=mode != "off")
+    errors = validate_config(
+        values | {key: document[key] for key in BACKEND_FIELDS & document.keys()}
+    )
+    if errors:
+        raise ValueError("Invalid stored scoreboard settings")
+    return values
+
+
+def settings_document(backend, frontend):
+    """Combine validated fields without retaining a second copy of the mode."""
+    stored = {"version": 1, **{key: frontend[key] for key in sorted(DISPLAY_FIELDS)}}
+    document = backend | {DISPLAY_KEY: stored}
+    display_preferences(document)
+    return document
 
 
 def parse_favorites(content):
@@ -88,15 +122,16 @@ def parse_favorites(content):
 
 
 def read_eink_config():
-    """Read eink_config.json and return as dict."""
-    path = os.path.normpath(EINK_CONFIG_PATH)
-    with open(path) as f:
-        return json.load(f)
+    """Read the active JSON file. Call inside the transaction for paired reads."""
+    return json.loads(Path(EINK_CONFIG_PATH).read_text())
 
 
 def write_eink_config(config):
     """Write dict to eink_config.json."""
     with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
+        preferences = display_preferences(read_eink_config())
+        if preferences is not None:
+            config = settings_document(config, preferences)
         publish(eink=config)
 
 
@@ -159,8 +194,7 @@ def _parse_js_config(content):
 
 
 def write_js_config(updates):
-    with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
-        publish(js=_render_js_config(updates))
+    save_settings(updates)
 
 
 def _render_js_config(updates):
@@ -280,8 +314,9 @@ def save_settings(data, edit=None):
                 return []
         updated = list(data)
         eink = read_eink_config()
+        preferences = display_preferences(eink)
         if "show_screensaver" in data and "screensaver_mode" not in data:
-            mode = read_js_config().get(
+            mode = (preferences or read_js_config()).get(
                 "screensaver_mode", eink.get("screensaver_mode", "no_games")
             )
             if not data["show_screensaver"]:
@@ -293,10 +328,16 @@ def save_settings(data, edit=None):
         if "refresh_interval" in backend:
             backend["refresh_interval"] = int(backend["refresh_interval"])
         frontend = {key: data[key] for key in data.keys() & FRONTEND_FIELDS}
-        publish(
-            eink=eink | backend if backend else None,
-            js=_render_js_config(frontend) if frontend else None,
-        )
+        if preferences is None:
+            publish(
+                eink=eink | backend if backend else None,
+                js=_render_js_config(frontend) if frontend else None,
+            )
+        else:
+            document = settings_document(eink | backend, preferences | frontend)
+            # Reject incompatible templates before persisting any edit.
+            _render_js_config(display_preferences(document))
+            publish(eink=document)
         if edit:
             _last_edits[page] = seen | dict.fromkeys(data, revision)
             _last_edits.move_to_end(page)
@@ -308,7 +349,7 @@ def save_settings(data, edit=None):
 def current_settings():
     with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH):
         eink = read_eink_config()
-        js = read_js_config()
+        js = display_preferences(eink) or read_js_config()
     return {
         "refresh_interval": eink.get("refresh_interval", 360),
         "favorite_teams": js.get("favorite_teams", []),
@@ -330,9 +371,31 @@ def current_settings():
     }
 
 
+def display_module():
+    """Serve the existing ES module contract to browsers and the screensaver."""
+    with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH):
+        preferences = display_preferences(read_eink_config())
+        if preferences is not None:
+            return _render_js_config(preferences)
+        with open(JS_CONFIG_PATH) as source:
+            return source.read()
+
+
+@config_bp.get("/static/js/config.js")
+def get_display_module():
+    try:
+        source = display_module()
+    except (OSError, ValueError):
+        logger.exception("Display settings unavailable")
+        return Response(status=503, headers={"Cache-Control": "no-store"})
+    return Response(
+        source, mimetype="text/javascript", headers={"Cache-Control": "no-store"}
+    )
+
+
 @config_bp.route("/api/config", methods=["GET"])
 def get_config():
-    """Return merged configuration from both config files."""
+    """Return the effective settings and supported options."""
     try:
         return jsonify(current_settings())
     except Exception as e:
