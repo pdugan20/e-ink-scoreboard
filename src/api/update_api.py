@@ -7,7 +7,9 @@ and POST /api/update/apply to run the upgrade script.
 
 import logging
 import os
+import re
 import subprocess
+from datetime import datetime
 
 from flask import Blueprint, jsonify, request
 
@@ -32,65 +34,64 @@ def _git(*args, timeout=30):
     return result
 
 
+def _revision(ref):
+    result = _git("rev-parse", "--verify", f"{ref}^{{commit}}")
+    revision = result.stdout.strip()
+    if result.returncode or not re.fullmatch(
+        r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision
+    ):
+        raise ValueError(f"Unable to resolve {ref}")
+    return revision
+
+
+def _commit_date(revision):
+    result = _git("log", "-1", "--format=%ci", revision)
+    if result.returncode:
+        return ""
+    try:
+        stamp = datetime.strptime(result.stdout.strip()[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return ""
+    return stamp.strftime("%b %d, %Y")
+
+
 @update_bp.route("/api/update/status", methods=["GET"])
 def update_status():
-    """Check for available updates by comparing HEAD to origin/main."""
+    """Use a single pair of revisions, even if the update timer fetches again."""
     try:
-        # Fetch latest from origin (skip if caller just wants cached status)
-        skip_fetch = request.args.get("cached") == "true"
-        if not skip_fetch:
-            fetch_result = _git("fetch", "origin", timeout=30)
-            if fetch_result.returncode != 0:
-                logger.warning("git fetch failed: %s", fetch_result.stderr.strip())
+        if request.args.get("cached") != "true":
+            fetch = _git("fetch", "origin", "main:refs/remotes/origin/main")
+            if fetch.returncode:
+                return jsonify(error="Could not fetch updates"), 503
 
-        # Get current commit
-        head = _git("rev-parse", "--short", "HEAD")
-        if head.returncode != 0:
-            return jsonify({"error": "Failed to get current commit"}), 500
-        current_commit = head.stdout.strip()
-
-        # Get current commit date
-        date_result = _git("log", "-1", "--format=%ci", "HEAD")
-        current_date = ""
-        if date_result.returncode == 0:
-            # Parse "2026-03-26 10:30:00 -0400" to "Mar 26, 2026"
-            raw = date_result.stdout.strip()
-            if raw:
-                from datetime import datetime
-
-                try:
-                    dt = datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S")
-                    current_date = dt.strftime("%b %d, %Y")
-                except ValueError:
-                    current_date = raw[:10]
-
-        # Count commits behind origin/main
-        behind = _git("rev-list", "--count", "HEAD..origin/main")
-        commits_behind = 0
-        if behind.returncode == 0:
-            commits_behind = int(behind.stdout.strip())
-
-        # Get latest commit on origin/main
-        origin_head = _git("rev-parse", "--short", "origin/main")
-        latest_commit = ""
-        if origin_head.returncode == 0:
-            latest_commit = origin_head.stdout.strip()
-
+        current = _revision("HEAD")
+        latest = _revision("refs/remotes/origin/main")
+        if current != latest:
+            ancestor = _git("merge-base", "--is-ancestor", current, latest)
+            if ancestor.returncode == 1:
+                return jsonify(error="Local commits prevent an automatic update"), 409
+            if ancestor.returncode:
+                raise ValueError("Could not verify update history")
+        behind = _git("rev-list", "--count", f"{current}..{latest}")
+        count = behind.stdout.strip()
+        if behind.returncode or not count.isdecimal():
+            raise ValueError("Could not compare revisions")
         return jsonify(
-            {
-                "update_available": commits_behind > 0,
-                "current_commit": current_commit,
-                "current_date": current_date,
-                "latest_commit": latest_commit,
-                "commits_behind": commits_behind,
-            }
+            update_available=int(count) > 0,
+            current_commit=current[:7],
+            latest_commit=latest[:7],
+            current_revision=current,
+            latest_revision=latest,
+            current_date=_commit_date(current),
+            commits_behind=int(count),
         )
-
     except subprocess.TimeoutExpired:
-        return jsonify({"error": "Git command timed out"}), 504
-    except Exception as e:
-        logger.error("Error checking update status: %s", e)
-        return jsonify({"error": str(e)}), 500
+        return jsonify(error="Git command timed out"), 504
+    except (OSError, ValueError) as error:
+        logger.warning("Update status unavailable: %s", error)
+        return jsonify(
+            error="Could not verify the installed and available versions"
+        ), 503
 
 
 @update_bp.route("/api/update/apply", methods=["POST"])
