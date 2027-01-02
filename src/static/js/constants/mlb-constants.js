@@ -1,3 +1,5 @@
+import statusConfig from '../../../config/game-status-config.json' with { type: 'json' };
+
 // MLB-specific constants
 
 // MLB team name mapping (API names to display names)
@@ -34,67 +36,12 @@ export const MLB_TEAM_NAME_MAP = {
   'Washington Nationals': 'Nationals',
 };
 
-// MLB game status patterns
-export const MLB_STATUS_PATTERNS = {
-  PM_ET: 'PM ET',
-  AM_ET: 'AM ET',
-};
-
-// Load active game statuses from shared JSON config
-let gameStatusConfig = null;
-
-// Hardcoded fallback (MUST match src/config/game-status-config.json!)
-const FALLBACK_ACTIVE_STATUSES = [
-  'top ',
-  'bottom ',
-  'bot ',
-  'mid ',
-  'middle ',
-  'end ',
-  'in progress',
-  'delay',
-  'warmup',
-  'pre-game',
-  'suspended',
-  'challenge',
-];
-
-// Initialize config on module load
-async function initGameStatusConfig() {
-  try {
-    const response = await fetch('/src/config/game-status-config.json');
-    gameStatusConfig = await response.json();
-    console.log(
-      'Game status config loaded:',
-      gameStatusConfig.activeGameStatuses
-    );
-
-    // Validate that JSON and fallback are in sync
-    const jsonStatuses = [...gameStatusConfig.activeGameStatuses].sort();
-    const fallbackStatuses = [...FALLBACK_ACTIVE_STATUSES].sort();
-
-    if (JSON.stringify(jsonStatuses) !== JSON.stringify(fallbackStatuses)) {
-      console.error('JSON config and JavaScript fallback are out of sync!');
-      console.error('JSON config:', jsonStatuses);
-      console.error('JS fallback:', fallbackStatuses);
-      console.error(
-        'Please update both src/config/game-status-config.json and mlb-constants.js FALLBACK_ACTIVE_STATUSES'
-      );
-    } else {
-      console.log('JSON config and JavaScript fallback are in sync');
-    }
-  } catch (error) {
-    console.error('Could not load game status config:', error);
-    // Keep the hardcoded fallback
-    gameStatusConfig = {
-      activeGameStatuses: FALLBACK_ACTIVE_STATUSES,
-    };
-  }
-}
-
-// Initialize immediately when module loads
-initGameStatusConfig();
-
-export function getMLBActiveGameStatuses() {
-  return gameStatusConfig?.activeGameStatuses || FALLBACK_ACTIVE_STATUSES;
+// Match the display scheduler's precedence and active fallback for new statuses.
+export function gamePhase(game) {
+  const status = (game.status || '').toLowerCase();
+  const matches = (patterns) => patterns.some((word) => status.includes(word));
+  if (matches(statusConfig.activeGameStatuses)) return 'active';
+  if (matches(statusConfig.scheduledGameStatuses)) return 'scheduled';
+  if (matches(statusConfig.finalGameStatuses)) return 'final';
+  return 'active';
 }

@@ -3,15 +3,11 @@ import {
   favoriteTeams,
   currentTheme,
   LEAGUES,
-  GAME_STATUS,
   FEATURE_FLAGS,
   screensaverMode,
   SCREENSAVER_MODES,
 } from '../config.js';
-import {
-  MLB_STATUS_PATTERNS,
-  getMLBActiveGameStatuses,
-} from '../constants/mlb-constants.js';
+import { gamePhase } from '../constants/mlb-constants.js';
 import {
   mapApiTeamName,
   getTeamLogo,
@@ -43,11 +39,14 @@ function isFavoriteTeam(teamName, league) {
   }
 }
 
-export function renderGames(
+let latestRender = 0;
+
+export async function renderGames(
   games,
   league = LEAGUES.MLB,
   allGamesFinal = false
 ) {
+  const render = ++latestRender;
   const container = document.getElementById('games');
   const display = document.getElementById('display');
   const header = document.getElementById('header');
@@ -72,51 +71,43 @@ export function renderGames(
   // Initialize theme manager
   themeManager.setTheme(currentTheme);
 
-  // Check for empty games array
-  if (!games || games.length === 0) {
-    if (screensaverMode !== SCREENSAVER_MODES.OFF) {
-      tryShowScreensaver(league);
-      return;
-    }
-
-    // Show "There are no games scheduled for today" message
+  const canShowStory =
+    FEATURE_FLAGS.SHOW_SCREENSAVER !== false &&
+    screensaverMode !== SCREENSAVER_MODES.OFF &&
+    (!games?.length ||
+      (allGamesFinal && screensaverMode === SCREENSAVER_MODES.AFTER_LAST_GAME));
+  if (canShowStory) {
+    const shown = await tryShowScreensaver(
+      league,
+      () => render === latestRender
+    );
+    if (shown || render !== latestRender) return;
+  }
+  if (!games?.length) {
     showNoGamesMessage();
     return;
   }
 
-  // Check if all games are final and after-last-game screensaver is enabled
-  if (allGamesFinal && screensaverMode === SCREENSAVER_MODES.AFTER_LAST_GAME) {
-    tryShowScreensaver(league);
-    return;
-  }
+  const limit = display.classList.contains('expanded') ? 30 : 15;
+  const sorted = sortGamesByFavorite(games, league);
+  // Reserve space for live games before filling the grid with favorites.
+  const displayGames =
+    sorted.length > limit
+      ? sortGamesByFavorite(
+          sorted
+            .sort(
+              (a, b) =>
+                Number(gamePhase(b) === 'active') -
+                Number(gamePhase(a) === 'active')
+            )
+            .slice(0, limit),
+          league
+        )
+      : sorted;
 
-  // Sort games to show favorite team first if playing
-  const sortedGames = sortGamesByFavorite(games, league);
-
-  // Dynamic game limit based on display size
-  const isExpanded = display?.classList.contains('expanded');
-  const maxGames = isExpanded ? 30 : 15; // 5x6 for expanded, 3x5 for normal
-  const displayGames = sortedGames.slice(0, maxGames);
-
-  // Check if we should show "Games start at" message
-  const hasActiveGames = displayGames.some((game) => {
-    const status = game.status?.toLowerCase() || '';
-    return getMLBActiveGameStatuses().some((activeStatus) =>
-      status.includes(activeStatus)
-    );
-  });
-
-  // Check if any games have already finished (indicating the day's games have begun)
-  const hasFinishedGames = displayGames.some((game) => {
-    const status = game.status?.toLowerCase() || '';
-    return status.includes('final') || status.includes('game over');
-  });
-
-  if (!hasActiveGames && !hasFinishedGames) {
-    // No active games and no finished games - show "Games start at" for first game
-    updateTimeForGameStart(displayGames);
+  if (games.every((game) => gamePhase(game) === 'scheduled')) {
+    updateTimeForGameStart(games);
   } else {
-    // Either active games or games have already started today - use "Last update at"
     updateCurrentTime();
   }
 
@@ -173,11 +164,10 @@ export function renderGames(
       : null;
 
     // Check game status and scores
+    const phase = gamePhase(game);
     const isFinal =
-      game.status === GAME_STATUS.FINAL || game.status === 'Game Over';
-    const isScheduled =
-      game.status.includes(MLB_STATUS_PATTERNS.PM_ET) ||
-      game.status.includes(MLB_STATUS_PATTERNS.AM_ET);
+      phase === 'final' && !/postponed|cancelled/i.test(game.status);
+    const isScheduled = phase === 'scheduled';
     const awayScore = parseInt(game.away_score);
     const homeScore = parseInt(game.home_score);
     const awayLosing = isFinal && awayScore < homeScore;
@@ -240,7 +230,9 @@ export function renderGames(
                   themeManager.shouldUseDynamicDiamond(
                     shouldApplyDynamicColors
                   ),
-                  convertTimeToTimezone(formatGameStatus(game.status))
+                  isFinal
+                    ? 'Final'
+                    : convertTimeToTimezone(formatGameStatus(game.status))
                 )}
             </div>
         `;
@@ -251,7 +243,7 @@ export function renderGames(
 
 export function sortGamesByFavorite(games, league) {
   // Sort games to prioritize favorite teams
-  return games.sort((a, b) => {
+  return [...games].sort((a, b) => {
     const aHasFavorite =
       isFavoriteTeam(a.away_team, league) ||
       isFavoriteTeam(a.home_team, league);
