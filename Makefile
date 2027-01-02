@@ -1,4 +1,4 @@
-.PHONY: help install install-hooks lint format check test test-python test-js test-fast test-coverage test-python-coverage clean
+.PHONY: help install install-hooks lint format check test test-python test-js test-browser test-fast test-coverage test-python-coverage clean
 
 # Detect if we should use venv or global commands
 PYTHON := $(shell command -v python3 2> /dev/null || echo python)
@@ -15,6 +15,7 @@ help:
 	@echo "  make test           - Run all tests (Python + JavaScript)"
 	@echo "  make test-python    - Run Python tests only"
 	@echo "  make test-js        - Run JavaScript tests only"
+	@echo "  make test-browser   - Run the real Chromium tests"
 	@echo "  make test-fast      - Run fast tests only (skip slow/e2e)"
 	@echo "  make test-coverage  - Run tests with coverage report"
 	@echo "  make clean          - Remove cache files"
@@ -61,6 +62,9 @@ test-python:
 test-js:
 	@echo "Running JavaScript tests..."
 	npm run test
+
+test-browser:
+	$(PYTEST) --no-cov tests/browser/*_browser.py
 
 test-fast:
 	@echo "Running fast tests only..."

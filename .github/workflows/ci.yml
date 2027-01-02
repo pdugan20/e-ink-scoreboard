@@ -180,7 +180,9 @@ jobs:
 
       - name: Run integration tests
         timeout-minutes: 2
-        run: pytest -m integration
+        run: |
+          pytest -m integration
+          make test-browser
 
   ci-gate:
     name: CI Gate

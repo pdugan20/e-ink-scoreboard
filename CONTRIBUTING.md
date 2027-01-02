@@ -119,7 +119,13 @@ make test           # Run all tests (Python + JavaScript)
 make test-coverage  # Run with coverage reports
 make test-python    # Run Python tests only
 make test-js        # Run JavaScript tests only
+make test-browser   # Run Chromium tests against a local fixture server
 ```
+
+With the development environment active, run `bash scripts/install-browser.sh`
+before `make test-browser`. The integration job runs these tests on every PR
+and main push. Files in `tests/browser/` use the `*_browser.py` suffix so the
+regular Python suite can run without installing Chromium.
 
 **Test requirements:**
 
