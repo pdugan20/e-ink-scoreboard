@@ -1,11 +1,5 @@
 // Team helper functions
-import {
-  displayTimezone,
-  LEAGUES,
-  TIME_PERIODS,
-  COLOR_TYPES,
-  TIMEZONE_ABBREVIATIONS,
-} from '../config.js';
+import { LEAGUES, COLOR_TYPES, TIMEZONE_ABBREVIATIONS } from '../config.js';
 import { MLB_TEAM_NAME_MAP } from '../constants/mlb-constants.js';
 import { mlbTeamLogos } from '../constants/mlb-logos.js';
 import {
@@ -94,85 +88,6 @@ export function generateGradientBackground(
   // Away team on left, home team on right (matching the display order)
   // Adding 90% opacity to lighten the colors slightly
   return `linear-gradient(105deg, ${optimizedColors.team1Color}E6 0%, ${optimizedColors.team1Color}E6 25%, ${optimizedColors.team2Color}E6 75%, ${optimizedColors.team2Color}E6 100%)`;
-}
-
-export function convertTimeToTimezone(timeString) {
-  // Convert ET times to the configured timezone and strip timezone markers
-  // Input format: "10:40 PM ET"
-
-  // If no timezone marker found, return as-is
-  if (!timeString.includes('ET')) {
-    return timeString;
-  }
-
-  try {
-    // Legacy ET conversion logic (keeping for compatibility)
-    const etMatch = timeString.match(/(\d{1,2}:\d{2}\s+[AP]M)\s+ET/);
-    if (!etMatch) {
-      return timeString; // Return original if can't parse
-    }
-
-    const timeStr = etMatch[1];
-
-    // Parse the ET time
-    const [time, period] = timeStr.split(' ');
-    const [hours, minutes] = time.split(':');
-    let hour24 = parseInt(hours);
-
-    if (period === TIME_PERIODS.PM && hour24 !== 12) {
-      hour24 += 12;
-    } else if (period === TIME_PERIODS.AM && hour24 === 12) {
-      hour24 = 0;
-    }
-
-    // Simple timezone offset conversion
-    // ET to other timezones (assuming standard time, not DST)
-    let hourOffset = 0;
-    if (displayTimezone === 'America/Los_Angeles') {
-      // PT
-      hourOffset = -3; // PT is 3 hours behind ET
-    } else if (displayTimezone === 'America/Denver') {
-      // MT
-      hourOffset = -2; // MT is 2 hours behind ET
-    } else if (displayTimezone === 'America/Chicago') {
-      // CT
-      hourOffset = -1; // CT is 1 hour behind ET
-    }
-    // ET stays the same (hourOffset = 0)
-
-    // Apply the offset
-    let convertedHour = hour24 + hourOffset;
-
-    // Handle day overflow/underflow
-    if (convertedHour < 0) {
-      convertedHour += 24;
-    } else if (convertedHour >= 24) {
-      convertedHour -= 24;
-    }
-
-    // Convert back to 12-hour format
-    let displayHour = convertedHour;
-    let displayPeriod = TIME_PERIODS.AM;
-
-    if (convertedHour === 0) {
-      displayHour = 12;
-      displayPeriod = TIME_PERIODS.AM;
-    } else if (convertedHour < 12) {
-      displayHour = convertedHour;
-      displayPeriod = TIME_PERIODS.AM;
-    } else if (convertedHour === 12) {
-      displayHour = 12;
-      displayPeriod = TIME_PERIODS.PM;
-    } else {
-      displayHour = convertedHour - 12;
-      displayPeriod = TIME_PERIODS.PM;
-    }
-
-    return `${displayHour}:${minutes.padStart(2, '0')} ${displayPeriod}`;
-  } catch (error) {
-    console.warn('Error converting timezone:', error);
-    return timeString; // Return original on error
-  }
 }
 
 export function getTimezoneAbbreviation(timezone) {
