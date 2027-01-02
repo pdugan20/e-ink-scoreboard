@@ -108,7 +108,7 @@ class TestGetConfig:
         data = response.get_json()
 
         assert "available_teams" in data
-        assert len(data["available_teams"]) == 29
+        assert len(data["available_teams"]) == 30
         assert "Seattle Mariners" in data["available_teams"]
         assert "available_timezones" in data
         assert "available_themes" in data
@@ -349,3 +349,90 @@ def test_mode_change_alone_reloads_scheduler(client):
         response = client.post("/api/config", json={"screensaver_mode": "off"})
     assert response.status_code == 200
     restart.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"theme": "default", "refresh_minutes": 5},
+        {"timezone": "America/Seattle"},
+        {"timezone": []},
+        {"theme": {}},
+        {"screensaver_mode": []},
+        {"refresh_interval": 3600.8},
+        {"refresh_interval": 120.1},
+        {"refresh_interval": True},
+        ["theme"],
+    ],
+)
+def test_bad_config_is_a_client_error_without_a_save(client, payload):
+    before = client.get("/api/config").get_json()
+    with patch.object(config_api, "_restart_display_service") as restart:
+        assert client.post("/api/config", json=payload).status_code == 400
+    assert client.get("/api/config").get_json() == before
+    restart.assert_not_called()
+
+
+def test_padres_and_custom_values_round_trip(client):
+    changes = {
+        "favorite_teams": ["San Diego Padres"],
+        "timezone": "Europe/London",
+        "refresh_interval": 120,
+    }
+    with patch.object(config_api, "_restart_display_service", return_value=True):
+        assert client.post("/api/config", json=changes).status_code == 200
+    saved = client.get("/api/config").get_json()
+    for key, value in changes.items():
+        assert saved[key] == value
+
+
+def test_legacy_flag_updates_both_modes_and_reloads(client):
+    with patch.object(
+        config_api, "_restart_display_service", return_value=True
+    ) as restart:
+        for flag, mode in [(False, "off"), (True, "no_games")]:
+            assert (
+                client.post("/api/config", json={"show_screensaver": flag}).status_code
+                == 200
+            )
+            assert config_api.read_eink_config()["screensaver_mode"] == mode
+            frontend = config_api.read_js_config()
+            assert frontend["screensaver_mode"] == mode
+            assert frontend["show_screensaver"] is flag
+        assert restart.call_count == 2
+
+
+def test_multiline_favorites_match_feed_after_edit(client):
+    from pathlib import Path
+
+    from api.screensaver_api import get_favorite_teams_from_config
+
+    js = Path(config_api.JS_CONFIG_PATH)
+    names = ["Seattle Mariners", "Boston Red Sox", "New York Yankees"]
+    literal = "[\n" + ",\n".join(repr(name) for name in names) + ",\n]"
+    js.write_text(
+        js.read_text()
+        .replace("['Seattle Mariners']", literal)
+        .replace("nfl: null", "nfl: ['Buffalo Bills']")
+    )
+    assert client.get("/api/config").get_json()["favorite_teams"] == names
+    assert get_favorite_teams_from_config()["mlb"] == names
+    assert (
+        client.post("/api/config", json={"favorite_teams": names[:2]}).status_code
+        == 200
+    )
+    updated = get_favorite_teams_from_config()
+    assert updated["mlb"] == names[:2]
+    assert updated["nfl"] == ["Buffalo Bills"]
+
+
+def test_conflicting_screensaver_fields_cannot_report_success(client):
+    with patch.object(
+        config_api, "_restart_display_service", return_value=True
+    ) as restart:
+        response = client.post(
+            "/api/config",
+            json={"show_screensaver": False, "screensaver_mode": "no_games"},
+        )
+    assert response.status_code == 400
+    restart.assert_not_called()

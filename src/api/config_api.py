@@ -10,6 +10,8 @@ import logging
 import os
 import re
 import time
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Blueprint, jsonify, request
 
@@ -57,38 +59,34 @@ SCREENSAVER_MODE_REVERSE = {v: k for k, v in SCREENSAVER_MODE_MAP.items()}
 
 SCREENSAVER_FEED_TYPES = ["news", "photos", "both"]
 
-# All 30 MLB teams
-MLB_TEAMS = [
-    "Arizona Diamondbacks",
-    "Atlanta Braves",
-    "Baltimore Orioles",
-    "Boston Red Sox",
-    "Chicago Cubs",
-    "Chicago White Sox",
-    "Cincinnati Reds",
-    "Cleveland Guardians",
-    "Colorado Rockies",
-    "Detroit Tigers",
-    "Houston Astros",
-    "Kansas City Royals",
-    "Los Angeles Angels",
-    "Los Angeles Dodgers",
-    "Miami Marlins",
-    "Milwaukee Brewers",
-    "Minnesota Twins",
-    "New York Mets",
-    "New York Yankees",
-    "Athletics",
-    "Philadelphia Phillies",
-    "Pittsburgh Pirates",
-    "San Francisco Giants",
-    "Seattle Mariners",
-    "St. Louis Cardinals",
-    "Tampa Bay Rays",
-    "Texas Rangers",
-    "Toronto Blue Jays",
-    "Washington Nationals",
-]
+# The display, settings page and numbered setup menu use the same names.
+TEAM_NAMES = json.loads(
+    (
+        Path(__file__).resolve().parents[1] / "static/js/constants/mlb-teams.json"
+    ).read_text()
+)
+MLB_TEAMS = sorted(TEAM_NAMES)
+
+BACKEND_FIELDS = {"refresh_interval", "screensaver_mode", "screensaver_feed_type"}
+FRONTEND_FIELDS = {
+    "favorite_teams",
+    "timezone",
+    "theme",
+    "show_screensaver",
+    "eink_optimized_contrast",
+    "show_standings",
+    "screensaver_mode",
+}
+
+
+def parse_favorites(content):
+    teams = re.search(r"favoriteTeams\s*=\s*\{([^}]+)\}", content)
+    if not teams:
+        return {}
+    return {
+        league: re.findall(r"""['"]([^'"]+)['"]""", values)
+        for league, values in re.findall(r"(\w+):\s*(\[[^\]]*\]|null)", teams[1])
+    }
 
 
 def read_eink_config():
@@ -113,6 +111,10 @@ def read_js_config():
     with open(path) as f:
         content = f.read()
 
+    return _parse_js_config(content)
+
+
+def _parse_js_config(content):
     config = {}
 
     # Parse FEATURE_FLAGS
@@ -125,19 +127,7 @@ def read_js_config():
         )
         config["show_screensaver"] = "SHOW_SCREENSAVER: true" in flags_block
 
-    # Parse favoriteTeams
-    teams_match = re.search(r"export const favoriteTeams\s*=\s*\{([^}]+)\}", content)
-    if teams_match:
-        teams_block = teams_match.group(1)
-        mlb_match = re.search(r"mlb:\s*(\[.*?\]|null)", teams_block)
-        if mlb_match:
-            mlb_val = mlb_match.group(1)
-            if mlb_val == "null":
-                config["favorite_teams"] = []
-            else:
-                config["favorite_teams"] = re.findall(r"'([^']+)'", mlb_val)
-        else:
-            config["favorite_teams"] = []
+    config["favorite_teams"] = parse_favorites(content).get("mlb", [])
 
     # Parse displayTimezone
     tz_match = re.search(r"export const displayTimezone\s*=\s*(.+?);", content)
@@ -193,8 +183,8 @@ def _render_js_config(updates):
         else:
             teams_val = "null"
         content = re.sub(
-            r"(export const favoriteTeams\s*=\s*)\{[^}]+\}",
-            rf"\g<1>{{ mlb: {teams_val}, nfl: null, cfb: null }}",
+            r"(export const favoriteTeams\s*=\s*\{[^}]*?\bmlb:\s*)(?:\[[^\]]*\]|null)",
+            rf"\g<1>{teams_val}",
             content,
         )
 
@@ -218,12 +208,18 @@ def _render_js_config(updates):
 
     if "screensaver_mode" in updates:
         mode = updates["screensaver_mode"]
-        mode_js = SCREENSAVER_MODE_MAP.get(mode, f"'{mode}'")
+        mode_js = (
+            SCREENSAVER_MODE_MAP[mode]
+            if "export const SCREENSAVER_MODES" in content
+            else f"'{mode}'"
+        )
         content = re.sub(
             r"(export const screensaverMode\s*=\s*).+?;",
             rf"\g<1>{mode_js};",
             content,
         )
+        if "export const screensaverMode" not in content:
+            content += f"\nexport const screensaverMode = '{mode}';\n"
         # Derive SHOW_SCREENSAVER from screensaver_mode
         updates = {**updates, "show_screensaver": mode != "off"}
 
@@ -262,6 +258,9 @@ def _render_js_config(updates):
             content,
         )
 
+    parsed = _parse_js_config(content)
+    if any(parsed.get(key) != value for key, value in updates.items()):
+        raise ValueError("Could not persist all requested display settings")
     return content
 
 
@@ -269,26 +268,19 @@ def save_settings(data):
     """Apply a validated partial edit to the latest committed settings."""
     with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
         eink = read_eink_config()
-        backend = {
-            key: data[key]
-            for key in ("refresh_interval", "screensaver_mode", "screensaver_feed_type")
-            if key in data
-        }
+        if "show_screensaver" in data and "screensaver_mode" not in data:
+            mode = read_js_config().get(
+                "screensaver_mode", eink.get("screensaver_mode", "no_games")
+            )
+            if not data["show_screensaver"]:
+                mode = "off"
+            elif mode == "off":
+                mode = "no_games"
+            data = {**data, "screensaver_mode": mode}
+        backend = {key: data[key] for key in data.keys() & BACKEND_FIELDS}
         if "refresh_interval" in backend:
             backend["refresh_interval"] = int(backend["refresh_interval"])
-        frontend = {
-            key: data[key]
-            for key in (
-                "favorite_teams",
-                "timezone",
-                "theme",
-                "show_screensaver",
-                "eink_optimized_contrast",
-                "show_standings",
-                "screensaver_mode",
-            )
-            if key in data
-        }
+        frontend = {key: data[key] for key in data.keys() & FRONTEND_FIELDS}
         publish(
             eink=eink | backend if backend else None,
             js=_render_js_config(frontend) if frontend else None,
@@ -353,7 +345,7 @@ def update_config():
 
         # Reload settings held by the running scheduler
         service_restarted = False
-        if "refresh_interval" in data or "screensaver_mode" in data:
+        if data.keys() & {"refresh_interval", "screensaver_mode", "show_screensaver"}:
             service_restarted = _restart_display_service()
 
         return jsonify(
@@ -392,15 +384,25 @@ def get_status():
 
 def validate_config(data):
     """Validate configuration values. Returns list of error strings."""
-    errors = []
+    if not isinstance(data, dict):
+        return ["Expected a settings object"]
+    errors = [
+        f"Unknown setting: {key}"
+        for key in data.keys() - BACKEND_FIELDS - FRONTEND_FIELDS
+    ]
 
     if "refresh_interval" in data:
         try:
-            interval = int(data["refresh_interval"])
+            raw = data["refresh_interval"]
+            if isinstance(raw, bool) or (
+                isinstance(raw, float) and not raw.is_integer()
+            ):
+                raise ValueError
+            interval = int(raw)
             if interval < 60 or interval > 3600:
                 errors.append("refresh_interval must be between 60 and 3600 seconds")
         except (ValueError, TypeError):
-            errors.append("refresh_interval must be a number")
+            errors.append("refresh_interval must be a number of whole seconds")
 
     if "favorite_teams" in data:
         teams = data["favorite_teams"]
@@ -413,12 +415,16 @@ def validate_config(data):
 
     if "timezone" in data:
         tz = data["timezone"]
-        if tz not in TIMEZONE_MAP and not isinstance(tz, str):
+        try:
+            if not isinstance(tz, str):
+                raise ValueError
+            ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError):
             errors.append(f"Invalid timezone: {tz}")
 
     if "theme" in data:
         theme = data["theme"]
-        if theme not in THEME_MAP:
+        if not isinstance(theme, str) or theme not in THEME_MAP:
             errors.append(
                 f"Invalid theme: {theme}. Must be one of: {list(THEME_MAP.keys())}"
             )
@@ -429,11 +435,14 @@ def validate_config(data):
 
     if "screensaver_mode" in data:
         mode = data["screensaver_mode"]
-        if mode not in SCREENSAVER_MODE_MAP:
+        if not isinstance(mode, str) or mode not in SCREENSAVER_MODE_MAP:
             errors.append(
                 f"Invalid screensaver_mode: {mode}. "
                 f"Must be one of: {list(SCREENSAVER_MODE_MAP.keys())}"
             )
+
+        elif "show_screensaver" in data and data["show_screensaver"] != (mode != "off"):
+            errors.append("show_screensaver conflicts with screensaver_mode")
 
     if "screensaver_feed_type" in data:
         feed_type = data["screensaver_feed_type"]
