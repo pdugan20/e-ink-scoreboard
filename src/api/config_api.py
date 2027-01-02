@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from collections import OrderedDict
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -264,9 +265,18 @@ def _render_js_config(updates):
     return content
 
 
-def save_settings(data):
+# Flask serves the Pi in one process. Keep a bounded record of open forms
+# so page-exit saves and earlier in-flight requests cannot land in reverse.
+_last_edits = OrderedDict()
+
+
+def save_settings(data, edit=None):
     """Apply a validated partial edit to the latest committed settings."""
     with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
+        if edit:
+            page, revision = edit
+            if revision <= _last_edits.get(page, 0):
+                return False
         eink = read_eink_config()
         if "show_screensaver" in data and "screensaver_mode" not in data:
             mode = read_js_config().get(
@@ -285,6 +295,12 @@ def save_settings(data):
             eink=eink | backend if backend else None,
             js=_render_js_config(frontend) if frontend else None,
         )
+        if edit:
+            _last_edits[page] = revision
+            _last_edits.move_to_end(page)
+            if len(_last_edits) > 128:
+                _last_edits.popitem(last=False)
+        return True
 
 
 def current_settings():
@@ -339,7 +355,16 @@ def update_config():
         if errors:
             return jsonify({"error": "Validation failed", "details": errors}), 400
 
-        save_settings(data)
+        edit = None
+        if "X-Settings-Edit" in request.headers:
+            match = re.fullmatch(
+                r"([a-f0-9]{32})/([1-9][0-9]{0,9})", request.headers["X-Settings-Edit"]
+            )
+            if not match:
+                return jsonify(error="Invalid edit number"), 400
+            edit = (match[1], int(match[2]))
+        if not save_settings(data, edit):
+            return jsonify(status="ok", updated=[], service_restarted=False)
 
         logger.info(f"Configuration updated: {list(data.keys())}")
 
