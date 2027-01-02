@@ -167,38 +167,9 @@ def index():
 def settings():
     """Serve the settings page"""
     try:
-        from api.config_api import (
-            MLB_TEAMS,
-            SCREENSAVER_FEED_TYPES,
-            SCREENSAVER_MODE_MAP,
-            THEME_MAP,
-            TIMEZONE_MAP,
-            read_eink_config,
-            read_js_config,
-        )
+        from api.config_api import current_settings
 
-        js_config = read_js_config()
-        eink_config = read_eink_config()
-
-        config = {
-            "refresh_interval": eink_config.get("refresh_interval", 360),
-            "favorite_teams": js_config.get("favorite_teams", []),
-            "timezone": js_config.get("timezone", "America/New_York"),
-            "theme": js_config.get("theme", "default"),
-            "show_screensaver": js_config.get("show_screensaver", True),
-            "eink_optimized_contrast": js_config.get("eink_optimized_contrast", True),
-            "screensaver_mode": js_config.get(
-                "screensaver_mode",
-                eink_config.get("screensaver_mode", "no_games"),
-            ),
-            "screensaver_feed_type": eink_config.get("screensaver_feed_type", "news"),
-            "available_teams": MLB_TEAMS,
-            "available_timezones": list(TIMEZONE_MAP.keys()),
-            "available_themes": list(THEME_MAP.keys()),
-            "available_screensaver_modes": list(SCREENSAVER_MODE_MAP.keys()),
-            "available_screensaver_feed_types": SCREENSAVER_FEED_TYPES,
-        }
-        return render_template("settings.html", config=config)
+        return render_template("settings.html", config=current_settings())
     except Exception as e:
         logger.error(f"Error loading settings page: {e}")
         return f"Error loading settings: {e}", 500
