@@ -146,13 +146,11 @@ if [ "$INKY_FUNCTIONAL" = true ]; then
     step_pass "Inky library already installed and functional"
 else
     echo "[INFO] Installing Inky display library..."
-    if [ -d "$HOME/inky" ]; then
-        echo "[INFO] Removing stale inky directory..."
-        rm -rf ~/inky
-    fi
-    cd ~
-    if git clone https://github.com/pimoroni/inky.git; then
-        cd inky
+    temp_root=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+    inky_checkout=$(mktemp -d "$temp_root/scoreboard-install.XXXXXXXX")
+    trap 'rm -rf "$inky_checkout"' EXIT
+    if git clone https://github.com/pimoroni/inky.git "$inky_checkout"; then
+        cd "$inky_checkout"
         if echo "y" | ./install.sh; then
             step_pass "Inky library installed"
         else

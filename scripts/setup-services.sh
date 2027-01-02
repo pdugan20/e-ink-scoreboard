@@ -200,11 +200,8 @@ fi
 
 # Setup daily reboot for memory management
 echo "[INFO] Setting up daily reboot schedule..."
-CRON_JOB="0 4 * * * /sbin/shutdown -r now"
-CRON_COMMENT="# E-Ink Scoreboard: Daily reboot at 4 AM for memory management"
-
-# Check if cron job already exists
-if ! (crontab -l 2>/dev/null | grep -q "E-Ink Scoreboard.*Daily reboot"); then
+source "$PROJECT_DIR/scripts/reboot-cron.sh"
+if ! has_scoreboard_reboot; then
     # Add the cron job
     (crontab -l 2>/dev/null; echo "$CRON_COMMENT"; echo "$CRON_JOB") | crontab -
     echo "[SUCCESS] Daily reboot scheduled for 4:00 AM"
