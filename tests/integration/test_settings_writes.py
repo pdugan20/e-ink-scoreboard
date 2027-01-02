@@ -113,5 +113,6 @@ def test_overlapping_partial_saves_are_serialized(files, first, second):
         assert a.result().status_code == b.result().status_code == 200
 
     data = app.test_client().get("/api/config").get_json()
-    assert (first | second).items() <= data.items()
+    for key, expected in (first | second).items():
+        assert data[key] == expected
     assert set(backend.parent.iterdir()) == {backend, frontend}

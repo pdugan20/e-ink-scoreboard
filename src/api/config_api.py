@@ -14,6 +14,7 @@ import time
 from flask import Blueprint, jsonify, request
 
 from api.auth import login_required, validate_csrf_token
+from config.settings_store import settings_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -99,10 +100,8 @@ def read_eink_config():
 
 def write_eink_config(config):
     """Write dict to eink_config.json."""
-    path = os.path.normpath(EINK_CONFIG_PATH)
-    with open(path, "w") as f:
-        json.dump(config, f, indent=2)
-        f.write("\n")
+    with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
+        publish(eink=config)
 
 
 def read_js_config():
@@ -172,6 +171,11 @@ def read_js_config():
 
 
 def write_js_config(updates):
+    with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
+        publish(js=_render_js_config(updates))
+
+
+def _render_js_config(updates):
     """Update specific values in config.js while preserving the rest of the file.
 
     Accepts resolved values (e.g., "America/Los_Angeles") and converts
@@ -221,7 +225,7 @@ def write_js_config(updates):
             content,
         )
         # Derive SHOW_SCREENSAVER from screensaver_mode
-        updates["show_screensaver"] = mode != "off"
+        updates = {**updates, "show_screensaver": mode != "off"}
 
     # Build FEATURE_FLAGS from individual boolean fields
     flag_keys = {
@@ -258,38 +262,69 @@ def write_js_config(updates):
             content,
         )
 
-    with open(path, "w") as f:
-        f.write(content)
+    return content
+
+
+def save_settings(data):
+    """Apply a validated partial edit to the latest committed settings."""
+    with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH) as publish:
+        eink = read_eink_config()
+        backend = {
+            key: data[key]
+            for key in ("refresh_interval", "screensaver_mode", "screensaver_feed_type")
+            if key in data
+        }
+        if "refresh_interval" in backend:
+            backend["refresh_interval"] = int(backend["refresh_interval"])
+        frontend = {
+            key: data[key]
+            for key in (
+                "favorite_teams",
+                "timezone",
+                "theme",
+                "show_screensaver",
+                "eink_optimized_contrast",
+                "show_standings",
+                "screensaver_mode",
+            )
+            if key in data
+        }
+        publish(
+            eink=eink | backend if backend else None,
+            js=_render_js_config(frontend) if frontend else None,
+        )
+
+
+def current_settings():
+    with settings_transaction(EINK_CONFIG_PATH, JS_CONFIG_PATH):
+        eink = read_eink_config()
+        js = read_js_config()
+    return {
+        "refresh_interval": eink.get("refresh_interval", 360),
+        "favorite_teams": js.get("favorite_teams", []),
+        "timezone": js.get("timezone", "America/New_York"),
+        "theme": js.get("theme", "default"),
+        "show_screensaver": js.get("show_screensaver", True),
+        "eink_optimized_contrast": js.get("eink_optimized_contrast", True),
+        "show_standings": js.get("show_standings", False),
+        "screensaver_mode": js.get(
+            "screensaver_mode",
+            eink.get("screensaver_mode", "no_games"),
+        ),
+        "screensaver_feed_type": eink.get("screensaver_feed_type", "news"),
+        "available_teams": MLB_TEAMS,
+        "available_timezones": list(TIMEZONE_MAP.keys()),
+        "available_themes": list(THEME_MAP.keys()),
+        "available_screensaver_modes": list(SCREENSAVER_MODE_MAP.keys()),
+        "available_screensaver_feed_types": SCREENSAVER_FEED_TYPES,
+    }
 
 
 @config_bp.route("/api/config", methods=["GET"])
 def get_config():
     """Return merged configuration from both config files."""
     try:
-        eink = read_eink_config()
-        js = read_js_config()
-
-        return jsonify(
-            {
-                "refresh_interval": eink.get("refresh_interval", 360),
-                "favorite_teams": js.get("favorite_teams", []),
-                "timezone": js.get("timezone", "America/New_York"),
-                "theme": js.get("theme", "default"),
-                "show_screensaver": js.get("show_screensaver", True),
-                "eink_optimized_contrast": js.get("eink_optimized_contrast", True),
-                "show_standings": js.get("show_standings", False),
-                "screensaver_mode": js.get(
-                    "screensaver_mode",
-                    eink.get("screensaver_mode", "no_games"),
-                ),
-                "screensaver_feed_type": eink.get("screensaver_feed_type", "news"),
-                "available_teams": MLB_TEAMS,
-                "available_timezones": list(TIMEZONE_MAP.keys()),
-                "available_themes": list(THEME_MAP.keys()),
-                "available_screensaver_modes": list(SCREENSAVER_MODE_MAP.keys()),
-                "available_screensaver_feed_types": SCREENSAVER_FEED_TYPES,
-            }
-        )
+        return jsonify(current_settings())
     except Exception as e:
         logger.error(f"Error reading config: {e}")
         return jsonify({"error": str(e)}), 500
@@ -312,37 +347,7 @@ def update_config():
         if errors:
             return jsonify({"error": "Validation failed", "details": errors}), 400
 
-        # Update eink_config.json
-        eink_needs_write = False
-        eink = read_eink_config()
-        if "refresh_interval" in data:
-            eink["refresh_interval"] = int(data["refresh_interval"])
-            eink_needs_write = True
-        if "screensaver_mode" in data:
-            eink["screensaver_mode"] = data["screensaver_mode"]
-            eink_needs_write = True
-        if "screensaver_feed_type" in data:
-            eink["screensaver_feed_type"] = data["screensaver_feed_type"]
-            eink_needs_write = True
-        if eink_needs_write:
-            write_eink_config(eink)
-
-        # Update config.js
-        js_updates = {}
-        for key in [
-            "favorite_teams",
-            "timezone",
-            "theme",
-            "show_screensaver",
-            "eink_optimized_contrast",
-            "show_standings",
-            "screensaver_mode",
-        ]:
-            if key in data:
-                js_updates[key] = data[key]
-
-        if js_updates:
-            write_js_config(js_updates)
+        save_settings(data)
 
         logger.info(f"Configuration updated: {list(data.keys())}")
 
