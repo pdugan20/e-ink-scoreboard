@@ -68,7 +68,7 @@ cd e-ink-scoreboard
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements-dev.txt
-playwright install chromium
+bash scripts/install-browser.sh
 ```
 
 Start the dev server and preview the display:

@@ -55,7 +55,7 @@ if [ "$WEB" = true ]; then
         exit 12
     fi
     # Uncommitted application code would make the version check misleading.
-    if ! git diff --quiet HEAD -- src scripts services requirements.txt \
+    if ! git diff --quiet HEAD -- src scripts services 'requirements*.txt' \
         ':(exclude)src/eink_config.json' ':(exclude)src/static/js/config.js'; then
         echo "[ERROR] Local code changes prevent an automatic update." >&2
         exit 14
@@ -66,6 +66,15 @@ if [ "$WEB" = true ]; then
         echo "[ERROR] Service changes require running scripts/upgrade.sh on the Pi." >&2
         exit 13
     fi
+fi
+# Both the settings check and Playwright launch the bundled Node runtime.
+if command -v dpkg-query &>/dev/null &&
+    ! dpkg-query -W -f='${db:Status-Status}' libatomic1 2>/dev/null | grep -qx installed; then
+    if [ "$WEB" = true ]; then
+        echo "[ERROR] Run scripts/upgrade.sh locally to install libatomic1." >&2
+        exit 15
+    fi
+    sudo apt-get install -y libatomic1
 fi
 python=python3
 if [ -x "$VENV_PATH/bin/python" ]; then
@@ -90,19 +99,14 @@ echo "[Step 2/5] Updating dependencies..."
 
 if [ -x "$VENV_PATH/bin/python" ]; then
     source "$VENV_PATH/bin/activate"
+    export PYTHON="$VENV_PATH/bin/python"
+    stage=--stage-local
+    if [ "$WEB" = true ]; then stage=--stage; fi
+    /bin/bash "$SCRIPT_DIR/install-browser.sh" "$stage"
     pip install -r requirements.txt --quiet
     echo "[SUCCESS] Python packages updated"
-
-    # Update Playwright browser if version changed
-    if command -v playwright &>/dev/null; then
-        echo "[INFO] Updating Playwright browser..."
-        if [ "$WEB" = true ]; then
-            playwright install chromium
-        else
-            playwright install chromium --with-deps 2>/dev/null || playwright install chromium
-        fi
-        echo "[SUCCESS] Playwright browser updated"
-    fi
+    /bin/bash "$SCRIPT_DIR/install-browser.sh"
+    echo "[SUCCESS] Chromium headless shell installed"
 else
     echo "[WARN] Virtual environment not found -- run install.sh first"
 fi

@@ -92,7 +92,7 @@ echo "[INFO] Installing dependencies..."
 if sudo apt install -y python3-pip python3-venv git \
     libjpeg-dev libopenjp2-7 libtiff5-dev \
     zlib1g-dev libatlas-base-dev \
-    libsystemd-dev pkg-config; then
+    libsystemd-dev libatomic1 pkg-config; then
     step_pass "System dependencies installed"
 else
     step_fail "Some system dependencies failed to install"
@@ -214,33 +214,19 @@ step_pass "System log directory ready: /var/log/eink-display"
 echo ""
 echo "[Step 7/9] Playwright and Chromium..."
 
-# Check if Playwright Chromium is already installed
-PLAYWRIGHT_OK=false
-if "$VENV_PATH/bin/python" -c "
-from playwright.sync_api import sync_playwright
-p = sync_playwright().start()
-b = p.chromium.launch(headless=True)
-b.close()
-p.stop()
-" 2>/dev/null; then
-    PLAYWRIGHT_OK=true
-fi
-
-if [ "$PLAYWRIGHT_OK" = true ]; then
-    step_pass "Playwright Chromium already installed and functional"
+export PYTHON="$VENV_PATH/bin/python"
+if /bin/bash "$SCRIPT_DIR/install-browser.sh" --check 2>/dev/null; then
+    step_pass "Chromium headless shell already functional"
 else
-    echo "[INFO] Installing Playwright dependencies..."
-    if playwright install-deps chromium; then
+    if "$PYTHON" -m playwright install-deps chromium; then
         step_pass "Playwright system dependencies installed"
     else
         step_fail "Playwright system dependencies failed"
     fi
-
-    echo "[INFO] Installing Playwright Chromium..."
-    if playwright install chromium; then
-        step_pass "Playwright Chromium installed"
+    if /bin/bash "$SCRIPT_DIR/install-browser.sh"; then
+        step_pass "Chromium headless shell installed"
     else
-        step_fail "Playwright Chromium install failed -- screenshots won't work"
+        step_fail "Chromium headless shell install failed"
     fi
 fi
 

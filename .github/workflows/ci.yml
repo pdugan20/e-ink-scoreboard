@@ -176,8 +176,7 @@ jobs:
           pip install --upgrade pip==26.2.2
           pip install -r requirements-dev.txt
           pip install -r requirements-test.txt
-          pip install playwright==1.62.0
-          playwright install chromium
+          bash scripts/install-browser.sh
 
       - name: Run integration tests
         timeout-minutes: 2

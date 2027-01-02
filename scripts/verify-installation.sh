@@ -149,44 +149,10 @@ echo ""
 
 echo "[3/7] Playwright and Chromium"
 
-if $PYTHON -c "from playwright.sync_api import sync_playwright" 2>/dev/null; then
-    check_pass "Playwright Python module available"
+if PYTHON="$PYTHON" /bin/bash "$SCRIPT_DIR/install-browser.sh" --check; then
+    check_pass "Chromium headless shell functional"
 else
-    check_fail "Playwright Python module not importable"
-fi
-
-# Check if Chromium browser is installed for Playwright
-CHROMIUM_PATH=$($PYTHON -c "
-try:
-    from playwright._impl._driver import compute_driver_executable
-    import os
-    driver_dir = os.path.dirname(compute_driver_executable())
-    # Look for chromium in the playwright browsers directory
-    browsers_dir = os.path.join(os.path.dirname(driver_dir), '.local-browsers')
-    if os.path.isdir(browsers_dir):
-        for d in os.listdir(browsers_dir):
-            if 'chromium' in d.lower():
-                print(os.path.join(browsers_dir, d))
-                break
-except Exception:
-    pass
-" 2>/dev/null)
-
-if [ -n "$CHROMIUM_PATH" ]; then
-    check_pass "Playwright Chromium browser installed"
-else
-    # Try the simpler check
-    if $PYTHON -c "
-from playwright.sync_api import sync_playwright
-p = sync_playwright().start()
-b = p.chromium.launch(headless=True)
-b.close()
-p.stop()
-" 2>/dev/null; then
-        check_pass "Playwright Chromium browser functional"
-    else
-        check_fail "Playwright Chromium not found -- run: playwright install chromium"
-    fi
+    check_fail "Browser launch failed. Run bash scripts/install-browser.sh in the virtual environment"
 fi
 
 echo ""
