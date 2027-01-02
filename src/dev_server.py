@@ -10,7 +10,7 @@ import logging
 import os
 
 import requests
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, render_template_string, request
 from flask_cors import CORS
 
 # Import our modular API components
@@ -179,8 +179,12 @@ def settings():
 def display():
     """Serve clean display HTML for screenshots (no dev UI)"""
     try:
-        with open("src/display.html") as f:
-            return f.read()
+        from config.display_mode import display_mode
+
+        with open(os.path.join(os.path.dirname(__file__), "display.html")) as f:
+            return render_template_string(
+                f.read(), mode=display_mode(request.query_string.decode("ascii"))
+            )
     except FileNotFoundError:
         return "Display template not found", 404
 
