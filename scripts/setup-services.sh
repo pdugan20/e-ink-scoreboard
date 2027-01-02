@@ -62,7 +62,7 @@ After=network.target
 Type=simple
 User=$USER
 WorkingDirectory=$PROJECT_DIR
-Environment=PATH=$VENV_PATH/bin
+Environment="PATH=$VENV_PATH/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 ExecStart=$VENV_PATH/bin/python src/dev_server.py --port 5001 --production
 Restart=always
 RestartSec=10

@@ -5,8 +5,8 @@ Provides network scanning, connection status, and WiFi switching
 via nmcli (NetworkManager CLI).
 """
 
+import csv
 import logging
-import re
 import subprocess
 
 from flask import Blueprint, jsonify, request
@@ -21,14 +21,21 @@ wifi_bp = Blueprint("wifi", __name__)
 def _nmcli_available():
     """Check if nmcli is installed."""
     try:
-        subprocess.run(
+        result = subprocess.run(
             ["nmcli", "--version"],
             capture_output=True,
             timeout=5,
         )
-        return True
+        return result.returncode == 0
     except FileNotFoundError:
         return False
+
+
+def _network_fields(output):
+    # Terse nmcli escapes both the field separator and backslashes.
+    return csv.reader(
+        output.splitlines(), delimiter=":", escapechar="\\", quoting=csv.QUOTE_NONE
+    )
 
 
 @wifi_bp.route("/api/wifi/status", methods=["GET"])
@@ -46,9 +53,11 @@ def wifi_status():
             timeout=10,
         )
 
+        if result.returncode:
+            return jsonify(error="Could not read WiFi status"), 503
+
         connections = []
-        for line in result.stdout.strip().splitlines():
-            parts = line.split(":")
+        for parts in _network_fields(result.stdout):
             if len(parts) >= 3 and parts[2] in ("802-11-wireless", "wifi"):
                 connections.append({"name": parts[0], "device": parts[1]})
 
@@ -87,11 +96,14 @@ def wifi_networks():
             return jsonify({"error": "nmcli not available"}), 503
 
         # Rescan first
-        subprocess.run(
+        rescan = subprocess.run(
             ["nmcli", "dev", "wifi", "rescan"],
             capture_output=True,
             timeout=15,
         )
+
+        if rescan.returncode:
+            return jsonify(error="Could not refresh WiFi networks"), 503
 
         # List networks
         result = subprocess.run(
@@ -101,12 +113,14 @@ def wifi_networks():
             timeout=10,
         )
 
+        if result.returncode:
+            return jsonify(error="Could not list WiFi networks"), 503
+
         networks = []
         seen_ssids = set()
-        for line in result.stdout.strip().splitlines():
-            parts = line.split(":")
+        for parts in _network_fields(result.stdout):
             if len(parts) >= 4:
-                ssid = parts[0].strip()
+                ssid = parts[0]
                 if not ssid or ssid in seen_ssids:
                     continue
                 seen_ssids.add(ssid)
@@ -131,10 +145,6 @@ def wifi_networks():
         return jsonify({"error": str(e)}), 500
 
 
-# Validate SSID: printable characters, reasonable length
-_SSID_PATTERN = re.compile(r"^[\x20-\x7E]{1,32}$")
-
-
 @wifi_bp.route("/api/wifi/connect", methods=["POST"])
 @login_required
 def wifi_connect():
@@ -147,13 +157,17 @@ def wifi_connect():
         if not data:
             return jsonify({"error": "No JSON data provided"}), 400
 
-        ssid = data.get("ssid", "").strip()
+        ssid = data.get("ssid", "")
         password = data.get("password", "")
 
         if not ssid:
             return jsonify({"error": "SSID is required"}), 400
 
-        if not _SSID_PATTERN.match(ssid):
+        if (
+            not isinstance(ssid, str)
+            or not ssid.isprintable()
+            or len(ssid.encode("utf-8")) > 32
+        ):
             return jsonify({"error": "Invalid SSID"}), 400
 
         if not _nmcli_available():
