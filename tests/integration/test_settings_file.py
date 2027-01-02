@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 
@@ -105,3 +106,29 @@ def test_interrupted_external_save_preserves_template_and_settings(settings_file
     assert (backend.read_bytes(), frontend.read_bytes()) == before
     restart.assert_not_called()
     assert client.get("/api/config").json["screensaver_mode"] == "after_last_game"
+
+
+@pytest.mark.parametrize("imported", [True, False])
+def test_older_toggle_cannot_reverse_a_newer_mode(settings_file, imported):
+    client, backend, frontend, restart = settings_file
+    if not imported:
+        document = json.loads(backend.read_text())
+        del document["scoreboard_display"]
+        backend.write_text(json.dumps(document))
+        frontend.chmod(0o644)
+    page = uuid4().hex
+
+    def save(edit, **values):
+        response = client.post(
+            "/api/config", json=values, headers={"X-Settings-Edit": f"{page}/{edit}"}
+        )
+        assert response.status_code == 200
+        return response.json["updated"]
+
+    save(2, screensaver_mode="off")
+    assert save(1, show_screensaver=True, timezone="America/Phoenix") == ["timezone"]
+    assert read_runtime_config()["screensaver_mode"] == "off"
+    settings = client.get("/api/config").json
+    assert not settings["show_screensaver"]
+    assert settings["timezone"] == "America/Phoenix"
+    restart.assert_called_once()

@@ -81,6 +81,8 @@ DISPLAY_FIELDS = FRONTEND_FIELDS - {"screensaver_mode", "show_screensaver"}
 
 def display_preferences(document):
     """Return the imported preferences, or None for the original file pair."""
+    if not isinstance(document, dict):
+        raise ValueError("Expected a scoreboard settings object")
     if DISPLAY_KEY not in document:
         return None
     stored = document[DISPLAY_KEY]
@@ -339,7 +341,11 @@ def save_settings(data, edit=None):
             _render_js_config(display_preferences(document))
             publish(eink=document)
         if edit:
-            _last_edits[page] = seen | dict.fromkeys(data, revision)
+            # Both API names edit the same choice, including on legacy clients.
+            changed = set(data)
+            if "screensaver_mode" in changed:
+                changed.add("show_screensaver")
+            _last_edits[page] = seen | dict.fromkeys(changed, revision)
             _last_edits.move_to_end(page)
             if len(_last_edits) > 128:
                 _last_edits.popitem(last=False)
