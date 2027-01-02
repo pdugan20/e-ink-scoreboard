@@ -155,8 +155,10 @@ Installs all system dependencies, hardware drivers, and Python packages:
 - Enables SPI and I2C interfaces for the e-ink display
 - Installs the Pimoroni Inky display library (creates venv at
   `~/.virtualenvs/pimoroni`)
-- Installs Python dependencies
-- Installs Playwright and Chromium for screenshot capture
+- Installs the compiler and Python headers for the SPI driver, OpenBLAS and
+  the Python runtime packages
+- Installs system time zone data for Python's `zoneinfo` lookups
+- Installs Playwright and the Chromium headless shell for screenshot capture
 - Sets up mDNS so the scoreboard is accessible at `scoreboard.local`
 - Creates log directories
 
@@ -178,7 +180,7 @@ Interactive prompts to set your preferences:
 
 Installs three systemd services that run the scoreboard automatically:
 
-- **sports-server** - Flask web server on port 5001
+- **sports-server** - Flask application served by Waitress on port 5001
 - **sports-display** - E-ink display controller
 - **sports-watchdog** - Health monitor with automatic recovery
 

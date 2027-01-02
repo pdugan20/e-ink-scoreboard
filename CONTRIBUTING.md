@@ -147,7 +147,7 @@ status still updates without internet access.
 
 All PRs must pass GitHub Actions CI checks:
 
-- **Tests**: Python (3.9, 3.10, 3.11), JavaScript, Integration
+- **Tests**: Python 3.11 through 3.13, JavaScript on Node 26, and Chromium integration
 - **Python**: Ruff format --check, Ruff check
 - **JavaScript**: Oxfmt --check, Oxlint
 - **Markdown**: markdownlint

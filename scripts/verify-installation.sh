@@ -110,13 +110,20 @@ else
 fi
 
 # Check core Python packages
-for pkg in flask waitress requests playwright psutil pytz feedparser; do
+for pkg in flask waitress requests playwright psutil feedparser; do
     if $PYTHON -c "import $pkg" 2>/dev/null; then
         check_pass "Python package: $pkg"
     else
         check_fail "Python package missing: $pkg"
     fi
 done
+
+# Match the IANA lookup used to convert start times in the scores API.
+if "$PYTHON" -c 'from zoneinfo import ZoneInfo; ZoneInfo("America/New_York")' 2>/dev/null; then
+    check_pass "Time zone data available"
+else
+    check_fail "Time zone data unavailable. Install tzdata and verify again."
+fi
 
 # Pillow's import name is PIL, not pillow
 if $PYTHON -c "import PIL" 2>/dev/null; then

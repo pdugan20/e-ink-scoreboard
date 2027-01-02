@@ -67,14 +67,21 @@ if [ "$WEB" = true ]; then
         exit 13
     fi
 fi
-# Both the settings check and Playwright launch the bundled Node runtime.
-if command -v dpkg-query &>/dev/null &&
-    ! dpkg-query -W -f='${db:Status-Status}' libatomic1 2>/dev/null | grep -qx installed; then
-    if [ "$WEB" = true ]; then
-        echo "[ERROR] Run scripts/upgrade.sh locally to install libatomic1." >&2
-        exit 15
+# Check dependencies for Playwright's Node runtime and Python's ZoneInfo.
+if command -v dpkg-query &>/dev/null; then
+    missing=()
+    for package in libatomic1 tzdata; do
+        if ! dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed; then
+            missing+=("$package")
+        fi
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        if [ "$WEB" = true ]; then
+            echo "[ERROR] Run scripts/upgrade.sh locally to install ${missing[*]}." >&2
+            exit 15
+        fi
+        sudo apt-get install -y "${missing[@]}"
     fi
-    sudo apt-get install -y libatomic1
 fi
 python=python3
 if [ -x "$VENV_PATH/bin/python" ]; then
