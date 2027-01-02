@@ -63,14 +63,15 @@ def _replace(path, value):
 
 
 @contextmanager
-def settings_transaction(backend, frontend):
+def settings_transaction(backend, frontend, *, related=()):
     """Hold a stable directory lock across reads, edits and publication.
 
     The previous contents remain available until both renames are durable.
     A reader after an interruption restores the last committed pair first.
     """
     backend, frontend = Path(backend).absolute(), Path(frontend).absolute()
-    backends = {backend}
+    # An offline restore reads a third file under the same ordered locks.
+    backends = {backend, *(Path(path).absolute() for path in related)}
     if frontend == JS_PATH:
         # An upgrade always edits the tracked pair, while a running server
         # may use an external JSON file. Recover both before reading config.js.

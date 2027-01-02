@@ -77,6 +77,11 @@ FRONTEND_FIELDS = {
 }
 DISPLAY_KEY = "scoreboard_display"
 DISPLAY_FIELDS = FRONTEND_FIELDS - {"screensaver_mode", "show_screensaver"}
+FLAG_KEYS = {
+    "show_standings": "SHOW_STANDINGS",
+    "eink_optimized_contrast": "EINK_OPTIMIZED_CONTRAST",
+    "show_screensaver": "SHOW_SCREENSAVER",
+}
 
 
 def display_preferences(document):
@@ -156,11 +161,10 @@ def _parse_js_config(content):
     flags_match = re.search(r"export const FEATURE_FLAGS\s*=\s*\{([^}]+)\}", content)
     if flags_match:
         flags_block = flags_match.group(1)
-        config["show_standings"] = "SHOW_STANDINGS: true" in flags_block
-        config["eink_optimized_contrast"] = (
-            "EINK_OPTIMIZED_CONTRAST: true" in flags_block
-        )
-        config["show_screensaver"] = "SHOW_SCREENSAVER: true" in flags_block
+        for key, name in FLAG_KEYS.items():
+            match = re.search(rf"\b{name}\s*:\s*(true|false)\s*(?:,|$)", flags_block)
+            if match:
+                config[key] = match[1] == "true"
 
     config["favorite_teams"] = parse_favorites(content).get("mlb", [])
 
@@ -258,17 +262,7 @@ def _render_js_config(updates):
         updates = {**updates, "show_screensaver": mode != "off"}
 
     # Build FEATURE_FLAGS from individual boolean fields
-    flag_keys = {
-        "show_standings": "SHOW_STANDINGS",
-        "eink_optimized_contrast": "EINK_OPTIMIZED_CONTRAST",
-        "show_screensaver": "SHOW_SCREENSAVER",
-    }
-    flag_updates = {
-        js_key: updates[py_key]
-        for py_key, js_key in flag_keys.items()
-        if py_key in updates
-    }
-    if flag_updates:
+    if FLAG_KEYS.keys() & updates.keys():
         # Read current flags first so we only update what was sent
         current = read_js_config()
         flags = {
