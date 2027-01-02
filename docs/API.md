@@ -244,7 +244,10 @@ Returns HTML content optimized for e-ink displays with inline styles and JavaScr
 
 **Endpoint:** `GET /api/config`
 
-**Description:** Returns the merged configuration from both `eink_config.json` and `config.js`, plus available options for teams, timezones, and themes.
+Returns the effective settings and available options. Both the original file
+pair and [single-file settings](SETTINGS.md) use this response format.
+The read-only `GET /static/js/config.js` module exposes the display
+preferences and constants without the backend configuration.
 
 ```json
 {
@@ -264,7 +267,8 @@ Returns HTML content optimized for e-ink displays with inline styles and JavaScr
 
 **Endpoint:** `POST /api/config`
 
-**Description:** Accepts partial updates. Writes to `eink_config.json` and/or `config.js` as appropriate. Requires authentication when enabled.
+Accepts partial updates. Saves to the selected settings file or the original
+pair. Requires authentication when enabled.
 
 **Request Body:**
 
@@ -425,7 +429,7 @@ Error responses include descriptive error messages in JSON format.
 
 ### Favorite Teams
 
-Configure favorite teams in `src/static/js/config.js`:
+Choose favorite teams in `/settings`. The display module exports them as follows.
 
 ```javascript
 const favoriteTeams = {

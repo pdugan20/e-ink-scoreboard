@@ -24,9 +24,7 @@ if [ "${1:-}" = "--help" ]; then
     echo "  - Team news screensaver"
     echo "  - Admin password for web settings panel"
     echo ""
-    echo "Configuration is saved to:"
-    echo "  - src/static/js/config.js"
-    echo "  - src/eink_config.json"
+    echo "Uses EINK_CONFIG_PATH when set. See docs/SETTINGS.md."
     exit 0
 fi
 
@@ -206,9 +204,11 @@ esac
 echo ""
 echo " Configuration complete!"
 echo ""
-echo "Your settings have been applied to:"
-echo "- src/static/js/config.js (theme, timezone, favorite team, screensaver)"
-echo "- src/eink_config.json (refresh interval and screensaver)"
+if [ -n "${EINK_CONFIG_PATH:-}" ]; then
+    echo "Saved using EINK_CONFIG_PATH."
+else
+    echo "Saved to src/eink_config.json and src/static/js/config.js."
+fi
 echo ""
 echo "Next steps:"
 echo "1. Test display: python src/eink_display.py --once"

@@ -168,9 +168,15 @@ echo ""
 
 echo "[4/7] Configuration Files"
 
-# Check eink_config.json
+# Verify the selected file and the module the server will actually return.
 CONFIG_FILE="$PROJECT_DIR/src/eink_config.json"
-if [ -f "$CONFIG_FILE" ]; then
+if [ -n "${EINK_CONFIG_PATH:-}" ]; then
+    if PYTHONPATH="$PROJECT_DIR/src" "$PYTHON" -m config.settings_file verify; then
+        check_pass "External configuration and display module verified"
+    else
+        check_fail "Check EINK_CONFIG_PATH and the selected settings file"
+    fi
+elif [ -f "$CONFIG_FILE" ]; then
     if $PYTHON -c "import json; json.load(open('$CONFIG_FILE'))" 2>/dev/null; then
         check_pass "eink_config.json exists and is valid JSON"
     else

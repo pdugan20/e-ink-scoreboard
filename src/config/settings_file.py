@@ -22,10 +22,13 @@ def _projection(document):
     return module
 
 
-def _legacy():
-    doc = config.read_eink_config()
+def _legacy(doc):
     if config.display_preferences(doc) is not None:
         raise ValueError("Select the original settings pair before import or restore")
+    if config.validate_config(
+        {key: doc[key] for key in config.BACKEND_FIELDS & doc.keys()}
+    ):
+        raise ValueError("Invalid scheduler or feed settings")
     return doc
 
 
@@ -37,14 +40,16 @@ def import_pair(destination):
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(destination)
     with settings_transaction(config.EINK_CONFIG_PATH, config.JS_CONFIG_PATH):
-        legacy = _legacy()
+        legacy = _legacy(config.read_eink_config())
         source = Path(config.JS_CONFIG_PATH).read_text()
         frontend = config._parse_js_config(source)
+        # A JSON override may contain only an interval, with the mode in JS.
+        mode = legacy.setdefault("screensaver_mode", frontend.get("screensaver_mode"))
         if (
             not config.FRONTEND_FIELDS <= frontend.keys()
             or "mlb" not in config.parse_favorites(source)
             or config.validate_config(frontend)
-            or legacy.get("screensaver_mode") != frontend["screensaver_mode"]
+            or mode != frontend["screensaver_mode"]
         ):
             raise ValueError("Original settings are incomplete or disagree")
         check_frontend(source)
@@ -58,12 +63,25 @@ def import_pair(destination):
             _replace(staged, state)
             # Publish only if the path is still unused, even for racing imports.
             os.link(staged, destination)
-            _sync_directory(destination.parent)
+            try:
+                _sync_directory(destination.parent)
+            except OSError:
+                if destination.samefile(staged):
+                    destination.unlink()
+                    _sync_directory(destination.parent)
+                raise
 
 
-def verify_file(path):
-    with settings_transaction(path, config.JS_CONFIG_PATH):
-        _projection(json.loads(Path(path).read_text()))
+def verify_file(path=None):
+    backend = path or config.EINK_CONFIG_PATH
+    with settings_transaction(backend, config.JS_CONFIG_PATH):
+        doc = json.loads(Path(backend).read_text())
+        if path is None and isinstance(doc, dict) and config.DISPLAY_KEY not in doc:
+            # An existing JSON override need not contain any frontend settings.
+            _legacy(doc)
+            check_frontend(Path(config.JS_CONFIG_PATH).read_text())
+        else:
+            _projection(doc)
 
 
 def restore_pair(path):
@@ -71,7 +89,7 @@ def restore_pair(path):
     path = Path(path).expanduser().resolve()
     backend, frontend = Path(config.EINK_CONFIG_PATH), Path(config.JS_CONFIG_PATH)
     with settings_transaction(backend, frontend, related=[path]) as publish:
-        legacy = _legacy()
+        legacy = _legacy(config.read_eink_config())
         state = json.loads(path.read_text())
         module = _projection(state)
         del state[config.DISPLAY_KEY]
@@ -85,9 +103,11 @@ def restore_pair(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["import", "verify", "restore"])
-    parser.add_argument("file", type=Path)
+    parser.add_argument("file", type=Path, nargs="?")
     args = parser.parse_args()
-    path = args.file.expanduser()
+    if args.file is None and args.action != "verify":
+        parser.error("Choose the external settings file")
+    path = args.file.expanduser() if args.file else None
     try:
         if args.action == "import":
             import_pair(path)

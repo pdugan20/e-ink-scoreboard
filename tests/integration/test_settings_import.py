@@ -1,6 +1,7 @@
 """Rehearse switching to a state file and returning to the original pair."""
 
 import json
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -88,8 +89,59 @@ def test_failed_restore_does_not_publish_half_a_pair(pair):
 
     backend, frontend, state = pair
     import_pair(state)
+    updated = json.loads(state.read_text())
+    updated["refresh_interval"] = 120
+    state.write_text(json.dumps(updated))
     original = backend.read_bytes(), frontend.read_bytes(), state.read_bytes()
-    with patch("config.settings_store.os.link", side_effect=OSError("disk full")):
+    replace = os.replace
+
+    def interrupt(source, target):
+        if target == frontend:
+            assert json.loads(backend.read_text())["refresh_interval"] == 120
+            raise OSError("disk full")
+        replace(source, target)
+
+    with patch("config.settings_store.os.replace", side_effect=interrupt):
         with pytest.raises(OSError):
             restore_pair(state)
     assert (backend.read_bytes(), frontend.read_bytes(), state.read_bytes()) == original
+
+
+def test_partial_override_keeps_the_display_mode(pair):
+    from config.settings_file import import_pair
+
+    backend, _, state = pair
+    backend.write_text('{"refresh_interval": 120}')
+    original = config.current_settings()
+    import_pair(state)
+    assert (
+        read_runtime_config(state)["screensaver_mode"] == original["screensaver_mode"]
+    )
+
+
+def test_verify_rejects_an_invalid_legacy_override(pair):
+    from config.settings_file import main
+
+    backend, _, _ = pair
+    backend.write_text('{"refresh_interval": "bad"}')
+    with (
+        patch("sys.argv", ["settings_file", "verify"]),
+        pytest.raises(SystemExit) as exc,
+    ):
+        main()
+    assert exc.value.code == 1
+
+
+def test_failed_publish_can_be_retried(pair):
+    from config.settings_file import import_pair
+
+    _, _, state = pair
+    with (
+        patch(
+            "config.settings_file._sync_directory", side_effect=OSError("sync failed")
+        ),
+        pytest.raises(OSError),
+    ):
+        import_pair(state)
+    assert not state.exists()
+    import_pair(state)
