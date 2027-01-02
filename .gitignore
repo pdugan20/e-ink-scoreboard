@@ -61,3 +61,4 @@ src/.flask_secret
 .coverage
 coverage.xml
 htmlcov/
+/coverage/
