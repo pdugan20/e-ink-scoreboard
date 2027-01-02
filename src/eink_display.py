@@ -29,7 +29,7 @@ from config.settings_store import read_runtime_config
 from display.game_checker import GameChecker
 from display.refresh_controller import RefreshController
 from display.screenshot_controller import ScreenshotController
-from utils.logging_config import setup_logging
+from utils.logging_config import display_log_path, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,18 @@ class EinkDisplayController:
         """Complete refresh cycle: screenshot -> process -> display"""
         return self.refresh_controller.refresh_display(force_update)
 
+    def heartbeat(self):
+        """Tell the monitor which paths and interval this process actually uses."""
+        return {
+            "idle_until": self.refresh_controller.idle_until,
+            "waiting_for_scores": self.refresh_controller.waiting_for_scores,
+            "runtime": {
+                "refresh_interval": self.config["refresh_interval"],
+                "screenshot_path": os.path.abspath(self.config["screenshot_path"]),
+                "logging": {"log_file": display_log_path(self.config)},
+            },
+        }
+
     def run_continuous(self):
         """Run continuous refresh loop with smart game detection and screensaver refresh"""
         # Notify systemd we're ready
@@ -126,13 +138,7 @@ class EinkDisplayController:
                     )
                     try:
                         with temp:
-                            json.dump(
-                                {
-                                    "idle_until": self.refresh_controller.idle_until,
-                                    "waiting_for_scores": self.refresh_controller.waiting_for_scores,
-                                },
-                                temp,
-                            )
+                            json.dump(self.heartbeat(), temp)
                         os.replace(temp.name, heartbeat_path)
                     finally:
                         Path(temp.name).unlink(missing_ok=True)
@@ -161,8 +167,9 @@ def load_config(config_file=None):
     """Prefer an explicit path, then EINK_CONFIG_PATH, then the project file."""
     try:
         return CONFIG | read_runtime_config(config_file)
-    except (OSError, ValueError, TypeError) as error:
-        logger.warning("Config load failed - %s", error)
+    except FileNotFoundError:
+        if config_file or os.environ.get("EINK_CONFIG_PATH"):
+            raise
         return CONFIG.copy()
 
 
@@ -189,7 +196,10 @@ def main():
     args = parser.parse_args()
 
     # Load configuration
-    config = load_config(args.config)
+    try:
+        config = load_config(args.config)
+    except (OSError, ValueError, TypeError) as error:
+        parser.error(f"Cannot load display configuration: {error}")
 
     # Setup comprehensive logging first
     setup_logging(config)
@@ -208,17 +218,18 @@ def main():
     controller = EinkDisplayController(config, test_mode=test_mode)
 
     if args.once:
-        # Single update - respect active game logic unless --force is specified
-        if not controller.wait_for_server():
-            sys.exit(1)
-
-        mode = display_mode(urlsplit(config["web_server_url"]).query)
-        force_update = args.force or mode != "live"
-        success = controller.refresh_display(force_update=force_update)
-        sys.exit(0 if success else 1)
-    else:
-        # Continuous mode
-        controller.run_continuous()
+        try:
+            if not controller.wait_for_server():
+                sys.exit(1)
+            mode = display_mode(urlsplit(config["web_server_url"]).query)
+            success = controller.refresh_display(
+                force_update=args.force or mode != "live"
+            )
+            sys.exit(0 if success else 1)
+        finally:
+            controller.cleanup()
+    elif controller.run_continuous() is False:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
