@@ -113,6 +113,11 @@ class GameChecker:
             final_games = []
 
             for game in games:
+                if isinstance(response_data, dict) and not all(
+                    isinstance(game.get(key), str) and game[key].strip()
+                    for key in ("status", "home_team", "away_team")
+                ):
+                    raise ValueError("Incomplete scoreboard game")
                 status = game.get("status", "").lower()
 
                 if any(

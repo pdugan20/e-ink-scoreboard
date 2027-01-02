@@ -718,7 +718,15 @@ class TestWrappedApiResponse:
 
 
 @pytest.mark.parametrize(
-    "payload", ["not json", "{}", '{"games":{}}', '{"games":null}']
+    "payload",
+    [
+        "not json",
+        "{}",
+        '{"games":{}}',
+        '{"games":null}',
+        '{"games":[{"status":"Final"}]}',
+        '{"games":[{}]}',
+    ],
 )
 def test_malformed_success_opens_circuit_after_three_failures(requests_mock, payload):
     checker = GameChecker("http://localhost:5000/display")
@@ -733,7 +741,12 @@ def test_malformed_success_opens_circuit_after_three_failures(requests_mock, pay
 def test_display_query_is_never_part_of_the_api_path(requests_mock):
     checker = GameChecker("http://localhost:5120/display?mode=test#card")
     requests_mock.get(
-        "http://localhost:5120/api/scores/MLB", json={"games": [{"status": "Top 9th"}]}
+        "http://localhost:5120/api/scores/MLB",
+        json={
+            "games": [
+                {"status": "Top 9th", "home_team": "Mariners", "away_team": "Twins"}
+            ]
+        },
     )
     requests_mock.get(
         "http://localhost:5120/api/screensaver/mlb",
@@ -748,7 +761,17 @@ def test_upstream_outage_keeps_last_good_slate_marked_unavailable(requests_mock)
     requests_mock.get(
         "http://localhost:5000/api/scores/MLB",
         [
-            {"json": {"games": [{"status": "Top 7th"}]}},
+            {
+                "json": {
+                    "games": [
+                        {
+                            "status": "Top 7th",
+                            "home_team": "Mariners",
+                            "away_team": "Twins",
+                        }
+                    ]
+                }
+            },
             {"status_code": 503},
             {"json": {"games": []}},
         ],
