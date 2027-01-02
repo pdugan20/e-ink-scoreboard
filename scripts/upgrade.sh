@@ -13,6 +13,10 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 VENV_PATH="$HOME/.virtualenvs/pimoroni"
+WEB=false
+if [ "${1:-}" = "--web" ]; then
+    WEB=true
+fi
 
 # Handle --help flag
 if [ "${1:-}" = "--help" ]; then
@@ -24,8 +28,8 @@ if [ "${1:-}" = "--help" ]; then
     echo "  1. Pull latest code from git"
     echo "  2. Update Python dependencies and Playwright browser"
     echo "  3. Re-install service files and sudoers rules"
-    echo "  4. Restart all services"
-    echo "  5. Run installation verification"
+    echo "  4. Run installation verification"
+    echo "  5. Restart services"
     echo ""
     echo "Your configuration (config.js, eink_config.json) is preserved."
     exit 0
@@ -45,6 +49,24 @@ echo "[Step 1/5] Pulling latest code..."
 BEFORE=$(git rev-parse HEAD)
 git fetch origin main:refs/remotes/origin/main
 TARGET=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
+if [ "$WEB" = true ]; then
+    if [ "$TARGET" != "${2:-}" ]; then
+        echo "[ERROR] Available version changed. Check for updates again." >&2
+        exit 12
+    fi
+    # Uncommitted application code would make the version check misleading.
+    if ! git diff --quiet HEAD -- src scripts services requirements.txt \
+        ':(exclude)src/eink_config.json' ':(exclude)src/static/js/config.js'; then
+        echo "[ERROR] Local code changes prevent an automatic update." >&2
+        exit 14
+    fi
+    # The web service can restart units but cannot install new system files.
+    if ! git diff --quiet "$BEFORE" "$TARGET" -- services ||
+       ! git diff --quiet "${3:-$BEFORE}" "$TARGET" -- services; then
+        echo "[ERROR] Service changes require running scripts/upgrade.sh on the Pi." >&2
+        exit 13
+    fi
+fi
 python=python3
 if [ -x "$VENV_PATH/bin/python" ]; then
     python="$VENV_PATH/bin/python"
@@ -74,7 +96,11 @@ if [ -x "$VENV_PATH/bin/python" ]; then
     # Update Playwright browser if version changed
     if command -v playwright &>/dev/null; then
         echo "[INFO] Updating Playwright browser..."
-        playwright install chromium --with-deps 2>/dev/null || playwright install chromium
+        if [ "$WEB" = true ]; then
+            playwright install chromium
+        else
+            playwright install chromium --with-deps 2>/dev/null || playwright install chromium
+        fi
         echo "[SUCCESS] Playwright browser updated"
     fi
 else
@@ -86,7 +112,9 @@ fi
 echo ""
 echo "[Step 3/5] Updating service files..."
 
-if command -v systemctl &>/dev/null; then
+if [ "$WEB" = true ]; then
+    echo "[INFO] Service files unchanged"
+elif command -v systemctl &>/dev/null; then
     USER_NAME=$(whoami)
 
     # Re-template all three service files to pick up any changes
@@ -118,13 +146,26 @@ else
     echo "[INFO] systemctl not available -- restart services manually"
 fi
 
-# ── Step 4: Restart services ─────────────────────────────────────────
+# ── Step 4: Verify before restarting anything ────────────────────────
 
 echo ""
-echo "[Step 4/5] Restarting services..."
+echo "[Step 4/5] Verifying installation..."
+"$SCRIPT_DIR/verify-installation.sh" --quick
+
+# ── Step 5: Restart services ─────────────────────────────────────────
+
+echo ""
+echo "[Step 5/5] Restarting services..."
 
 if command -v systemctl &>/dev/null; then
-    for svc in sports-server sports-display sports-watchdog; do
+    # The API must finish verifying HEAD before restarting its own unit.
+    # Requires=sports-server.service restarts the display with the server.
+    if [ "$WEB" = true ]; then
+        services=(sports-watchdog)
+    else
+        services=(sports-server sports-display sports-watchdog)
+    fi
+    for svc in "${services[@]}"; do
         if systemctl is-active "${svc}.service" &>/dev/null; then
             sudo systemctl restart "${svc}.service"
             echo "[SUCCESS] Restarted ${svc}.service"
@@ -136,13 +177,8 @@ else
     echo "[INFO] systemctl not available -- restart services manually"
 fi
 
-# ── Step 5: Verify ───────────────────────────────────────────────────
-
-echo ""
-echo "[Step 5/5] Verifying installation..."
-echo ""
-
-"$SCRIPT_DIR/verify-installation.sh" --quick
-
-echo ""
-echo "[SUCCESS] Upgrade complete!"
+if [ "$WEB" = true ]; then
+    echo "[SUCCESS] Verified update. Waiting for web server restart."
+else
+    echo "[SUCCESS] Upgrade complete!"
+fi
