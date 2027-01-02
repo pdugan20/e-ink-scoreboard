@@ -24,7 +24,7 @@ export function gameStart({ start_time, status }) {
     if (Number.isFinite(start)) return start;
   }
 
-  const match = status?.match(/^(\d{1,2}):(\d{2})\s*([AP]M)\s+ET$/i);
+  const match = status?.trim().match(/^(\d{1,2}):(\d{2})\s*([AP]M)\s+ET$/i);
   if (!match) return null;
   const day = easternParts(window.testDate || new Date());
   const hour =

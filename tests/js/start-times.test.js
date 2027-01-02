@@ -67,3 +67,9 @@ it('keeps a working clock when upgrading from an invalid saved zone', async () =
   ]);
   expect(header()).toBe('Last update at 1:00 PM');
 });
+
+it('accepts padded legacy ET labels', async () => {
+  await renderGames([{ ...game, status: ' 7:05 PM ET ' }]);
+  expect(header()).toBe('Games start at 4:05 PM');
+  expect(cards()).toContain('4:05 PM');
+});
