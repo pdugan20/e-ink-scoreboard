@@ -331,3 +331,21 @@ class TestRestartService:
         assert response.status_code == 200
         mock_run.assert_called_once()
         assert "sports-display.service" in mock_run.call_args[0][0]
+
+
+@pytest.mark.integration
+def test_custom_screenshot_age(client, tmp_path, monkeypatch):
+    monkeypatch.delenv("EINK_SCREENSHOT_PATH", raising=False)
+    image = tmp_path / "custom.png"
+    image.touch()
+    config_api.write_eink_config({"screenshot_path": str(image)})
+    with patch("api.config_api._get_service_status", return_value={}):
+        assert client.get("/api/config/status").get_json()["screenshot_age"] == 0
+
+
+@pytest.mark.integration
+def test_mode_change_alone_reloads_scheduler(client):
+    with patch("api.config_api._restart_display_service", return_value=True) as restart:
+        response = client.post("/api/config", json={"screensaver_mode": "off"})
+    assert response.status_code == 200
+    restart.assert_called_once_with()

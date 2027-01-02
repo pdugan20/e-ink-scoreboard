@@ -8,7 +8,9 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import requests
 
@@ -45,7 +47,13 @@ CONFIG = {
 
 class EinkDisplayController:
     def __init__(self, config=None, test_mode=False):
-        self.config = config or CONFIG
+        self.config = (config or CONFIG).copy()
+        self.config["screenshot_path"] = os.path.expanduser(
+            os.environ.get(
+                "EINK_SCREENSHOT_PATH",
+                self.config.get("screenshot_path", CONFIG["screenshot_path"]),
+            )
+        )
 
         # Initialize modular components
         self.game_checker = GameChecker(self.config["web_server_url"])
@@ -103,12 +111,24 @@ class EinkDisplayController:
 
         # File-based heartbeat for enhanced watchdog
         def file_heartbeat():
-            heartbeat_path = "/tmp/eink_heartbeat"
+            heartbeat_path = os.environ.get(
+                "EINK_HEARTBEAT_PATH", "/tmp/eink_heartbeat"
+            )
             while True:
                 try:
-                    # Update heartbeat file
-                    with open(heartbeat_path, "w") as f:
-                        f.write(str(time.time()))
+                    # Publish the scheduler deadline atomically. A live heartbeat
+                    # thread alone cannot extend a stalled scheduler's idle time.
+                    temp = tempfile.NamedTemporaryFile(
+                        mode="w", dir=os.path.dirname(heartbeat_path), delete=False
+                    )
+                    try:
+                        with temp:
+                            json.dump(
+                                {"idle_until": self.refresh_controller.idle_until}, temp
+                            )
+                        os.replace(temp.name, heartbeat_path)
+                    finally:
+                        Path(temp.name).unlink(missing_ok=True)
                     time.sleep(30)  # Update every 30 seconds
                 except Exception as e:
                     logger.error(f"Heartbeat update failed - {e}")

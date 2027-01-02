@@ -21,6 +21,7 @@ class RefreshController:
 
     def __init__(self, config, game_checker, screenshot_controller):
         self.config = config
+        self.idle_until = 0
         self.game_checker = game_checker
         self.screenshot_controller = screenshot_controller
 
@@ -122,6 +123,7 @@ class RefreshController:
         remaining = sleep_seconds
         while remaining > 0:
             sleep_time = min(chunk_seconds, remaining)
+            self.idle_until = time.time() + sleep_time + 180
             time.sleep(sleep_time)
             remaining -= sleep_time
 
@@ -144,6 +146,7 @@ class RefreshController:
 
         while True:
             try:
+                success = True
                 # Check current game date
                 current_date = datetime.now().strftime("%Y-%m-%d")
                 current_hour = datetime.now().hour
@@ -346,7 +349,12 @@ class RefreshController:
                     log_resource_snapshot(logger, "HOURLY_CHECK")
                     gc.collect()
 
-                time.sleep(int(self.config["refresh_interval"]))
+                interval = int(self.config["refresh_interval"])
+                if success and not has_active_games:
+                    self.idle_until = time.time() + interval + 180
+                else:
+                    self.idle_until = 0
+                time.sleep(interval)
 
             except KeyboardInterrupt:
                 logger.info("Shutting down")

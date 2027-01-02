@@ -51,20 +51,6 @@ MIN_FREE_MEMORY_MB = 150  # Restart if system memory drops below this
 MAX_CONSECUTIVE_FAILURES = 3  # Restart after this many check failures
 
 
-def load_refresh_interval():
-    """Read refresh_interval from eink_config.json."""
-    try:
-        if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH) as f:
-                config = json.load(f)
-            interval = int(config.get("refresh_interval", 360))
-            logger.info(f"Loaded refresh_interval from config: {interval}s")
-            return interval
-    except Exception as e:
-        logger.warning(f"Could not read config, using default: {e}")
-    return 360
-
-
 def compute_thresholds(refresh_interval):
     """Derive watchdog thresholds from the configured refresh interval.
 
@@ -94,18 +80,43 @@ class WatchdogMonitor:
     def __init__(self):
         self.last_restart = datetime.now() - timedelta(hours=1)
         self.consecutive_failures = 0
-        self.last_screenshot_time = None
+        self.idle = False
         self.frozen_indicators = set()
         self.startup_time = time.time()
 
         # Load config-aware thresholds
-        self.refresh_interval = load_refresh_interval()
+        self.refresh_interval = 360
+        self.screenshot_path = SCREENSHOT_PATH
+        self.log_path = LOG_PATH
         self.thresholds = compute_thresholds(self.refresh_interval)
+
+        self._reload_config()
 
         # Reboot escalation tracking
         self.restart_timestamps = []
         self.max_restarts_before_reboot = 3
         self.reboot_window_seconds = 3600  # 1 hour
+
+    def _reload_config(self):
+        """Pick up settings saves without losing the last good config on a read error."""
+        try:
+            with open(CONFIG_PATH) as f:
+                config = json.load(f)
+            interval = int(config.get("refresh_interval", 360))
+            screenshot = os.environ.get(
+                "EINK_SCREENSHOT_PATH", config.get("screenshot_path", SCREENSHOT_PATH)
+            )
+            log = os.environ.get(
+                "EINK_LOG_PATH", config.get("logging", {}).get("log_file", LOG_PATH)
+            )
+            self.screenshot_path, self.log_path = (
+                os.path.expanduser(screenshot),
+                os.path.expanduser(log),
+            )
+            self.refresh_interval = interval
+            self.thresholds = compute_thresholds(interval)
+        except (OSError, ValueError, TypeError, AttributeError) as e:
+            logger.warning(f"Keeping previous watchdog settings: {e}")
 
     def _in_grace_period(self) -> bool:
         """Check if we're still in the startup grace period."""
@@ -119,6 +130,7 @@ class WatchdogMonitor:
 
     def check_heartbeat(self) -> bool:
         """Check if heartbeat file is being updated."""
+        self.idle = False
         try:
             if not os.path.exists(HEARTBEAT_PATH):
                 logger.warning("No heartbeat file found")
@@ -130,6 +142,11 @@ class WatchdogMonitor:
                 logger.warning(f"Heartbeat stale: {age:.0f}s old (max {max_age}s)")
                 return False
 
+            with open(HEARTBEAT_PATH) as f:
+                heartbeat = json.load(f)
+            # Older displays wrote only a timestamp.
+            if isinstance(heartbeat, dict):
+                self.idle = heartbeat.get("idle_until", 0) > time.time()
             return True
         except Exception as e:
             logger.error(f"Heartbeat check failed: {e}")
@@ -138,24 +155,11 @@ class WatchdogMonitor:
     def check_screenshot_age(self) -> bool:
         """Check if screenshot is being updated."""
         try:
-            if not os.path.exists(SCREENSHOT_PATH):
-                logger.warning("No screenshot file found")
-                return False
-
-            age_minutes = (time.time() - os.path.getmtime(SCREENSHOT_PATH)) / 60
+            modified = os.path.getmtime(self.screenshot_path)
+            if self.idle:
+                return True
+            age_minutes = (time.time() - modified) / 60
             max_age = self.thresholds["max_screenshot_age_minutes"]
-
-            # Track if screenshot is stuck (same mtime across multiple checks)
-            current_mtime = os.path.getmtime(SCREENSHOT_PATH)
-            if self.last_screenshot_time == current_mtime:
-                self.consecutive_failures += 1
-                logger.warning(
-                    f"Screenshot unchanged for {self.consecutive_failures} checks"
-                )
-            else:
-                self.last_screenshot_time = current_mtime
-                self.consecutive_failures = 0
-
             if age_minutes > max_age:
                 logger.warning(
                     f"Screenshot too old: {age_minutes:.1f} min (max {max_age:.0f} min)"
@@ -254,11 +258,11 @@ class WatchdogMonitor:
     def check_log_activity(self) -> bool:
         """Check if logs are still being written."""
         try:
-            if not os.path.exists(LOG_PATH):
+            if self.idle or not os.path.exists(self.log_path):
                 return True  # Log might not exist yet
 
             # Check last modification time
-            age_seconds = time.time() - os.path.getmtime(LOG_PATH)
+            age_seconds = time.time() - os.path.getmtime(self.log_path)
             max_age = self.thresholds["log_inactivity_seconds"]
             if age_seconds > max_age:
                 logger.warning(
@@ -287,17 +291,16 @@ class WatchdogMonitor:
             )
             try:
                 subprocess.run(
-                    ["/usr/bin/sudo", "/usr/sbin/reboot"], timeout=10, check=False
+                    ["/usr/bin/sudo", "/usr/sbin/reboot"], timeout=10, check=True
                 )
+                self.last_restart = datetime.now()
+                return True
             except Exception as e:
                 logger.error(f"Reboot command failed: {e}")
-            return True
         return False
 
     def force_restart(self, reason: str):
         """Restart the display service using systemctl restart."""
-        # Track restart and check if we should escalate to reboot
-        self.restart_timestamps.append(datetime.now())
         if self._check_reboot_escalation():
             return  # Reboot initiated
 
@@ -322,8 +325,10 @@ class WatchdogMonitor:
                     f"Service restart failed (exit {result.returncode}): "
                     f"{result.stderr.strip()}"
                 )
+                return
 
             self.last_restart = datetime.now()
+            self.restart_timestamps.append(self.last_restart)
             self.consecutive_failures = 0
             self.frozen_indicators.clear()
 
@@ -341,6 +346,7 @@ class WatchdogMonitor:
 
     def run_checks(self) -> bool:
         """Run all health checks."""
+        self._reload_config()
         in_grace = self._in_grace_period()
 
         # During grace period, only check process health and system resources
@@ -368,6 +374,11 @@ class WatchdogMonitor:
 
         failed_checks = [name for name, passed in checks.items() if not passed]
 
+        if not checks["screenshot"] or not checks["heartbeat"]:
+            self.consecutive_failures += 1
+        else:
+            self.consecutive_failures = 0
+
         if failed_checks:
             logger.warning(f"Failed checks: {failed_checks}")
 
@@ -375,7 +386,7 @@ class WatchdogMonitor:
             if len(failed_checks) >= 2 or "process" in failed_checks:
                 return False
 
-            # Consecutive screenshot failures
+            # Count missing or stale captures and heartbeats, not unchanged pixels.
             if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                 logger.error(
                     f"Too many consecutive failures: {self.consecutive_failures}"
@@ -409,7 +420,7 @@ class WatchdogMonitor:
         logger.info(f"Watchdog Monitor Started for {SERVICE_NAME}")
         logger.info(f"Refresh interval: {self.refresh_interval}s")
         logger.info(
-            f"Screenshot: {SCREENSHOT_PATH} "
+            f"Screenshot: {self.screenshot_path} "
             f"(max {thresholds['max_screenshot_age_minutes']:.0f} min)"
         )
         logger.info(
