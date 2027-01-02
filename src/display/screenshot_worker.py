@@ -11,26 +11,17 @@ import signal
 import sys
 import time
 
-# Add parent directory to path so we can import display module
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-# Configure logging to be visible - simple format since parent adds prefix
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(message)s",  # Simple format - parent adds [WORKER] prefix
-    force=True,
-)
 logger = logging.getLogger(__name__)
-
-# Immediate startup message
-logger.info("Worker process started")
 
 
 def timeout_handler(signum, frame):
     """Handle timeout by exiting cleanly."""
     logger.error("Worker process timeout - exiting")
-    # Don't force kill browsers here - let the parent process handle cleanup
-    # This prevents zombie processes from accumulating
+    # This worker still owns its browser tree. Once it exits, orphaned
+    # descendants can no longer be attributed to this capture.
+    from display.browser_cleanup import BrowserCleanup
+
+    BrowserCleanup.stop_browser_children()
     sys.exit(1)
 
 
@@ -151,13 +142,16 @@ def take_screenshot(config_json):
         signal.alarm(0)
         # Try to cleanup on error
         try:
-            BrowserCleanup.force_kill_all_browsers()
+            BrowserCleanup.stop_browser_children()
         except Exception:
             pass
         return 1
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
+    logger.info("Worker process started")
     if len(sys.argv) != 2:
         print("Usage: screenshot_worker.py <config_json>", file=sys.stderr)
         sys.exit(1)

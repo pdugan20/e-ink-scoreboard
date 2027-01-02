@@ -152,10 +152,6 @@ class EinkDisplayController:
         logger.info("Cleaning up resources")
         if hasattr(self, "game_checker"):
             self.game_checker.cleanup()
-        if hasattr(self, "screenshot_controller"):
-            # Kill any remaining browser processes
-            if hasattr(self.screenshot_controller, "_kill_hanging_browsers"):
-                self.screenshot_controller._kill_hanging_browsers()
 
 
 def load_config(config_file="eink_config.json"):
@@ -199,12 +195,6 @@ def main():
 
     # Setup comprehensive logging first
     setup_logging(config)
-
-    # Clean up any leftover browser processes on startup
-    from display.browser_cleanup import BrowserCleanup
-
-    logger.info("Cleaning up leftover browser processes")
-    BrowserCleanup.force_kill_all_browsers()
 
     # Override with command line arguments
     if args.interval:

@@ -9,6 +9,7 @@ from unittest.mock import Mock, mock_open, patch
 
 import pytest
 
+from display.browser_cleanup import BrowserCleanup
 from src.display.screenshot_controller import ScreenshotController
 
 
@@ -192,19 +193,15 @@ class TestUpdateDisplaySubprocess:
 
 @pytest.mark.unit
 class TestKillHangingBrowsers:
-    """Tests for _kill_hanging_browsers method"""
+    """Tests for worker-owned browser cleanup"""
 
-    @patch("src.display.screenshot_controller.platform.system")
-    @patch("src.display.screenshot_controller.psutil.process_iter")
-    @patch("src.display.screenshot_controller.time.sleep")
+    @patch("psutil.Process.children")
+    @patch("display.browser_cleanup.time.sleep")
     def test_kill_hanging_browsers_finds_and_kills_chromium(
-        self, mock_sleep, mock_process_iter, mock_platform
+        self, mock_sleep, mock_children
     ):
         """Test that hanging Chromium processes are identified and killed"""
         # Arrange
-        mock_platform.return_value = "Darwin"
-        config = {"web_server_url": "http://localhost:5000/display"}
-        controller = ScreenshotController(config, test_mode=True)
 
         mock_proc = Mock()
         mock_proc.info = {
@@ -213,25 +210,22 @@ class TestKillHangingBrowsers:
             "cmdline": ["chromium", "--headless", "--disable-gpu"],
         }
         mock_proc.is_running.return_value = False
-        mock_process_iter.return_value = [mock_proc]
+        mock_proc.name.return_value = mock_proc.info["name"]
+        mock_children.return_value = [mock_proc]
 
         # Act
-        controller._kill_hanging_browsers()
+        BrowserCleanup.stop_browser_children()
 
         # Assert
         mock_proc.terminate.assert_called_once()
 
-    @patch("src.display.screenshot_controller.platform.system")
-    @patch("src.display.screenshot_controller.psutil.process_iter")
-    @patch("src.display.screenshot_controller.time.sleep")
+    @patch("psutil.Process.children")
+    @patch("display.browser_cleanup.time.sleep")
     def test_kill_hanging_browsers_force_kills_stubborn_process(
-        self, mock_sleep, mock_process_iter, mock_platform
+        self, mock_sleep, mock_children
     ):
         """Test that stubborn processes are force killed"""
         # Arrange
-        mock_platform.return_value = "Darwin"
-        config = {"web_server_url": "http://localhost:5000/display"}
-        controller = ScreenshotController(config, test_mode=True)
 
         mock_proc = Mock()
         mock_proc.info = {
@@ -240,25 +234,20 @@ class TestKillHangingBrowsers:
             "cmdline": ["chrome", "--headless"],
         }
         mock_proc.is_running.return_value = True  # Still running after terminate
-        mock_process_iter.return_value = [mock_proc]
+        mock_proc.name.return_value = mock_proc.info["name"]
+        mock_children.return_value = [mock_proc]
 
         # Act
-        controller._kill_hanging_browsers()
+        BrowserCleanup.stop_browser_children()
 
         # Assert
         mock_proc.terminate.assert_called_once()
         mock_proc.kill.assert_called_once()  # Force kill called
 
-    @patch("src.display.screenshot_controller.platform.system")
-    @patch("src.display.screenshot_controller.psutil.process_iter")
-    def test_kill_hanging_browsers_ignores_non_browser_processes(
-        self, mock_process_iter, mock_platform
-    ):
+    @patch("psutil.Process.children")
+    def test_kill_hanging_browsers_ignores_non_browser_processes(self, mock_children):
         """Test that non-browser processes are ignored"""
         # Arrange
-        mock_platform.return_value = "Darwin"
-        config = {"web_server_url": "http://localhost:5000/display"}
-        controller = ScreenshotController(config, test_mode=True)
 
         mock_proc = Mock()
         mock_proc.info = {
@@ -266,26 +255,20 @@ class TestKillHangingBrowsers:
             "name": "python",
             "cmdline": ["python", "script.py"],
         }
-        mock_process_iter.return_value = [mock_proc]
+        mock_proc.name.return_value = mock_proc.info["name"]
+        mock_children.return_value = [mock_proc]
 
         # Act
-        controller._kill_hanging_browsers()
+        BrowserCleanup.stop_browser_children()
 
         # Assert
         mock_proc.terminate.assert_not_called()
 
-    @patch("src.display.screenshot_controller.platform.system")
-    @patch("src.display.screenshot_controller.psutil.process_iter")
-    def test_kill_hanging_browsers_handles_access_denied(
-        self, mock_process_iter, mock_platform
-    ):
+    @patch("psutil.Process.children")
+    def test_kill_hanging_browsers_handles_access_denied(self, mock_children):
         """Test that AccessDenied errors are handled gracefully"""
         # Arrange
         import psutil
-
-        mock_platform.return_value = "Darwin"
-        config = {"web_server_url": "http://localhost:5000/display"}
-        controller = ScreenshotController(config, test_mode=True)
 
         mock_proc = Mock()
         mock_proc.info = {
@@ -294,54 +277,136 @@ class TestKillHangingBrowsers:
             "cmdline": ["chromium", "--headless"],
         }
         mock_proc.terminate.side_effect = psutil.AccessDenied()
-        mock_process_iter.return_value = [mock_proc]
+        mock_proc.name.return_value = mock_proc.info["name"]
+        mock_children.return_value = [mock_proc]
 
         # Act - Should not raise exception
-        controller._kill_hanging_browsers()
+        BrowserCleanup.stop_browser_children()
 
         # Assert
         mock_proc.terminate.assert_called_once()
 
-    @patch("src.display.screenshot_controller.platform.system")
-    @patch("src.display.screenshot_controller.psutil.process_iter")
-    def test_kill_hanging_browsers_handles_no_such_process(
-        self, mock_process_iter, mock_platform
-    ):
+    @patch("psutil.Process.children")
+    def test_kill_hanging_browsers_handles_no_such_process(self, mock_children):
         """Test that NoSuchProcess errors during iteration are handled gracefully"""
         # Arrange
         import psutil
 
-        mock_platform.return_value = "Darwin"
-        config = {"web_server_url": "http://localhost:5000/display"}
-        controller = ScreenshotController(config, test_mode=True)
-
         # Create a process that raises NoSuchProcess when accessing info
         mock_proc = Mock()
-        mock_proc.info = Mock(side_effect=psutil.NoSuchProcess(12345))
-
-        mock_process_iter.return_value = [mock_proc]
+        mock_proc.name.side_effect = psutil.NoSuchProcess(12345)
+        mock_children.return_value = [mock_proc]
 
         # Act - Should not raise exception
-        controller._kill_hanging_browsers()
+        BrowserCleanup.stop_browser_children()
 
         # Assert - Process iteration should have been attempted
-        mock_process_iter.assert_called_once()
+        mock_children.assert_called_once()
 
-    @patch("src.display.screenshot_controller.platform.system")
-    @patch("src.display.screenshot_controller.psutil.process_iter")
-    def test_kill_hanging_browsers_handles_general_exception(
-        self, mock_process_iter, mock_platform
-    ):
+    @patch("psutil.Process.children")
+    def test_kill_hanging_browsers_handles_general_exception(self, mock_children):
         """Test that general exceptions during cleanup are handled"""
         # Arrange
-        mock_platform.return_value = "Darwin"
-        config = {"web_server_url": "http://localhost:5000/display"}
-        controller = ScreenshotController(config, test_mode=True)
 
-        mock_process_iter.side_effect = Exception("Unexpected error")
+        mock_children.side_effect = Exception("Unexpected error")
 
         # Act - Should not raise exception
-        controller._kill_hanging_browsers()
+        BrowserCleanup.stop_browser_children()
 
         # Assert - Should have tried to get processes
-        mock_process_iter.assert_called_once()
+        mock_children.assert_called_once()
+
+
+def test_cleanup_does_not_signal_another_apps_headless_browser():
+    unrelated = Mock(
+        info={"name": "chromium", "pid": 1234, "cmdline": ["chromium", "--headless"]}
+    )
+    with (
+        patch("psutil.process_iter", return_value=[unrelated]),
+        patch("psutil.Process") as process,
+        patch("time.sleep"),
+        patch("subprocess.run") as run,
+    ):
+        process.return_value.children.return_value = []
+        BrowserCleanup.stop_browser_children()
+        unrelated.terminate.assert_not_called()
+        unrelated.kill.assert_not_called()
+        run.assert_not_called()
+
+
+def test_startup_leaves_desktop_browsers_alone():
+    import eink_display
+
+    chrome = Mock(info={"name": "Chrome", "pid": 2345, "cmdline": ["Chrome"]})
+    with (
+        patch("psutil.process_iter", return_value=[chrome]),
+        patch("psutil.Process") as process,
+        patch("sys.argv", ["eink_display.py", "--once", "--force"]),
+        patch("time.sleep"),
+        patch("subprocess.run") as run,
+        patch.object(eink_display, "setup_logging"),
+        patch.object(eink_display, "EinkDisplayController"),
+    ):
+        process.return_value.children.return_value = []
+        with pytest.raises(SystemExit) as exit_info:
+            eink_display.main()
+        assert exit_info.value.code == 0
+        chrome.kill.assert_not_called()
+        run.assert_not_called()
+
+
+def test_guardian_handles_descendants_before_timed_out_worker_exits():
+    import psutil
+
+    from src.display.subprocess_guardian import SubprocessGuardian
+
+    guardian = SubprocessGuardian()
+    worker = Mock(pid=321, stdout=None, stderr=None)
+    worker.wait.side_effect = [psutil.TimeoutExpired(1), 0]
+    worker.poll.return_value = None
+    with (
+        patch("psutil.Popen", return_value=worker),
+        patch("threading.Thread.start"),
+        patch.object(guardian, "kill_process_tree") as cleanup,
+    ):
+        assert not guardian.run_with_guardian(
+            ["worker"], timeout=1, check_resources=False
+        )[0]
+        cleanup.assert_called_once_with(worker)
+
+
+def test_failed_capture_does_not_clean_up_another_capture():
+    other = Mock()
+    other.name.return_value = "chromium"
+    controller = ScreenshotController(
+        {
+            "web_server_url": "http://localhost/display",
+            "display_width": 800,
+            "display_height": 480,
+            "screenshot_path": "/tmp/example.png",
+        }
+    )
+    with (
+        patch("psutil.Process.children", return_value=[other]),
+        patch("time.sleep"),
+        patch(
+            "src.display.subprocess_guardian.run_safe_subprocess",
+            return_value=(False, None, "failed"),
+        ),
+    ):
+        assert not controller._screenshot_subprocess()
+        other.terminate.assert_not_called()
+        other.kill.assert_not_called()
+
+
+def test_worker_alarm_cleans_children_before_exit():
+    from src.display import screenshot_worker
+
+    with (
+        patch(
+            "display.browser_cleanup.BrowserCleanup.stop_browser_children"
+        ) as cleanup,
+        pytest.raises(SystemExit),
+    ):
+        screenshot_worker.timeout_handler(None, None)
+    cleanup.assert_called_once()

@@ -8,8 +8,6 @@ import logging
 import os
 import platform
 import sys
-import time
-from contextlib import contextmanager
 
 import psutil
 from PIL import Image
@@ -23,7 +21,6 @@ from display.browser_cleanup import BrowserCleanup
 from utils.logging_config import (
     log_after_screenshot,
     log_before_screenshot,
-    log_browser_cleanup,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,95 +47,6 @@ class ScreenshotController:
         except FileNotFoundError:
             return False
 
-    def _kill_hanging_browsers(self):
-        """Kill any hanging browser processes to prevent resource leaks."""
-        killed_processes = []
-        try:
-            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-                try:
-                    name = proc.info["name"].lower()
-                    cmdline = " ".join(proc.info["cmdline"] or []).lower()
-
-                    # Look for browser processes that might be hanging
-                    is_browser = any(
-                        browser in name
-                        for browser in ["chromium", "chrome", "playwright"]
-                    )
-                    has_headless = "headless" in cmdline
-                    has_display_url = (
-                        self.config["web_server_url"].split("/")[-1] in cmdline
-                    )
-
-                    if is_browser and (has_headless or has_display_url):
-                        try:
-                            proc.terminate()
-                            killed_processes.append(
-                                {"pid": proc.info["pid"], "name": proc.info["name"]}
-                            )
-                            logger.info(
-                                f"Terminated hanging browser process: {proc.info['pid']} ({proc.info['name']})"
-                            )
-
-                            # Give process time to terminate gracefully
-                            time.sleep(1)
-
-                            # Force kill if still running
-                            if proc.is_running():
-                                proc.kill()
-                                logger.warning(
-                                    f"Force killed stubborn browser process: {proc.info['pid']}"
-                                )
-
-                        except (psutil.NoSuchProcess, psutil.AccessDenied):
-                            pass  # Process already gone or can't access
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
-
-            if killed_processes:
-                log_browser_cleanup(logger, {"killed_processes": killed_processes})
-
-        except Exception as e:
-            logger.warning(f"Error during browser cleanup: {e}")
-
-    @contextmanager
-    def _browser_process_manager(self):
-        """Context manager to ensure browser processes are cleaned up."""
-        initial_browsers = self._count_browser_processes()
-        log_before_screenshot(logger)
-
-        try:
-            yield
-        finally:
-            final_browsers = self._count_browser_processes()
-
-            # If we have more browser processes than we started with, try cleanup
-            if final_browsers > initial_browsers:
-                logger.warning(
-                    f"Browser process count increased from {initial_browsers} to {final_browsers}"
-                )
-                self._kill_hanging_browsers()
-                time.sleep(2)  # Give cleanup time to work
-                after_cleanup = self._count_browser_processes()
-                logger.info(f"After cleanup: {after_cleanup} browser processes")
-
-    def _count_browser_processes(self):
-        """Count current browser processes."""
-        try:
-            count = 0
-            for proc in psutil.process_iter(["name"]):
-                try:
-                    name = proc.info["name"].lower()
-                    if any(
-                        browser in name
-                        for browser in ["chromium", "chrome", "playwright"]
-                    ):
-                        count += 1
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
-            return count
-        except Exception:
-            return 0
-
     def _check_memory_available(self):
         """Check if there's enough memory to safely take a screenshot."""
         try:
@@ -151,9 +59,6 @@ class ScreenshotController:
                 )
 
                 gc.collect()
-
-                # Kill any hanging browsers to free memory
-                self._kill_hanging_browsers()
 
                 # Check again after cleanup
                 mem = psutil.virtual_memory()
@@ -193,34 +98,32 @@ class ScreenshotController:
             logger.warning("Insufficient memory for screenshot, skipping this cycle")
             return False
 
-        with self._browser_process_manager():
-            try:
-                # Subprocess guardian now handles timeouts and resource checks
-                success = self._screenshot_playwright()
-                log_after_screenshot(logger, success)
+        log_before_screenshot(logger)
+        try:
+            # Subprocess guardian now handles timeouts and resource checks
+            success = self._screenshot_playwright()
+            log_after_screenshot(logger, success)
 
-                # Force garbage collection after screenshot to free memory
-                gc.collect()
+            # Force garbage collection after screenshot to free memory
+            gc.collect()
 
-                return success
+            return success
 
-            except TimeoutError as e:
-                logger.error(f"Screenshot timed out: {e}")
-                logger.info("Force killing ALL browser processes...")
-                BrowserCleanup.force_kill_all_browsers()
-                log_after_screenshot(logger, False)
-                return False
-            except ImportError as e:
-                logger.error(f"Playwright not available: {e}")
-                logger.error(
-                    "Please install Playwright: pip install playwright && playwright install chromium"
-                )
-                log_after_screenshot(logger, False)
-                return False
-            except Exception as e:
-                logger.error(f"Screenshot failed: {e}")
-                log_after_screenshot(logger, False)
-                return False
+        except TimeoutError as e:
+            logger.error(f"Screenshot timed out: {e}")
+            log_after_screenshot(logger, False)
+            return False
+        except ImportError as e:
+            logger.error(f"Playwright not available: {e}")
+            logger.error(
+                "Please install Playwright: pip install playwright && playwright install chromium"
+            )
+            log_after_screenshot(logger, False)
+            return False
+        except Exception as e:
+            logger.error(f"Screenshot failed: {e}")
+            log_after_screenshot(logger, False)
+            return False
 
     def _screenshot_playwright(self):
         """Take screenshot using subprocess to prevent kernel hangs."""
@@ -265,14 +168,10 @@ class ScreenshotController:
                 return True
             else:
                 logger.error(f"Subprocess failed: {stderr}")
-                # Guardian already handles cleanup, but ensure browsers are dead
-                BrowserCleanup.force_kill_all_browsers()
                 return False
 
         except Exception as e:
             logger.error(f"Subprocess screenshot error: {e}")
-            # Emergency cleanup
-            BrowserCleanup.force_kill_all_browsers()
             return False
 
     def process_image(self):

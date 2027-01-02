@@ -12,73 +12,53 @@ logger = logging.getLogger(__name__)
 
 
 class BrowserCleanup:
-    """Aggressive browser cleanup for memory-constrained environments."""
+    """Only manage browser processes descended from this display process."""
 
     @staticmethod
-    def force_kill_all_browsers():
-        """Force kill ALL browser processes immediately."""
-        killed_count = 0
+    def browser_children():
         try:
-            # Kill Playwright node processes specifically
-            for process_name in ["chromium", "chrome", "playwright", "node"]:
-                try:
-                    # Kill processes containing playwright in path
-                    if process_name == "node":
-                        subprocess.run(
-                            ["pkill", "-9", "-f", "playwright/driver/node"],
-                            capture_output=True,
-                            timeout=5,
-                        )
-                    else:
-                        subprocess.run(
-                            ["pkill", "-9", "-f", process_name],
-                            capture_output=True,
-                            timeout=5,
-                        )
-                    killed_count += 1
-                except Exception:
-                    pass
-
-            # Also kill by process iteration as backup
-            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
-                try:
-                    name = proc.info["name"].lower() if proc.info["name"] else ""
-                    cmdline = " ".join(proc.info["cmdline"] or []).lower()
-
-                    # Check for browser processes AND playwright node processes
-                    is_browser = any(
-                        b in name or b in cmdline
-                        for b in ["chromium", "chrome", "playwright"]
-                    )
-                    is_playwright_node = "node" in name and "playwright" in cmdline
-
-                    if is_browser or is_playwright_node:
-                        proc.kill()  # Direct SIGKILL
-                        killed_count += 1
-                except (
-                    psutil.NoSuchProcess,
-                    psutil.AccessDenied,
-                    psutil.ZombieProcess,
+            children = psutil.Process().children(recursive=True)
+        except Exception as error:
+            logger.warning("Cannot inspect browser children: %s", error)
+            return []
+        browsers = []
+        for proc in children:
+            try:
+                name = proc.name().lower()
+                if any(
+                    token in name for token in ("chrome", "chromium", "playwright")
+                ) or (
+                    "node" in name and "playwright" in " ".join(proc.cmdline()).lower()
                 ):
-                    continue
+                    browsers.append(proc)
+            except psutil.Error:
+                continue
+        return browsers
 
-            if killed_count > 0:
-                logger.info(f"Force killed {killed_count} browser processes")
-                time.sleep(1)  # Let OS reclaim memory
-
-        except Exception as e:
-            logger.error(f"Error in force kill: {e}")
-
-        return killed_count
+    @staticmethod
+    def stop_browser_children():
+        """Terminate owned descendants, then stop only those that outlive the grace period."""
+        children = BrowserCleanup.browser_children()
+        for proc in children:
+            try:
+                proc.terminate()
+            except psutil.Error:
+                continue
+        if children:
+            time.sleep(1)
+        for proc in children:
+            try:
+                if proc.is_running():
+                    proc.kill()
+            except psutil.Error:
+                continue
+        return len(children)
 
     @staticmethod
     def emergency_memory_recovery():
         """Emergency memory recovery when critically low."""
         try:
-            # 1. Kill all browsers
-            BrowserCleanup.force_kill_all_browsers()
-
-            # 2. Clear page cache
+            # Clear page cache
             try:
                 subprocess.run(["sync"], timeout=5)
                 with open("/proc/sys/vm/drop_caches", "w") as f:
@@ -86,18 +66,10 @@ class BrowserCleanup:
             except Exception:
                 pass  # May not have permissions
 
-            # 3. Force garbage collection
+            # Force garbage collection
             import gc
 
             gc.collect()
-
-            # 4. Kill zombie processes
-            try:
-                subprocess.run(
-                    ["killall", "-9", "defunct"], capture_output=True, timeout=5
-                )
-            except Exception:
-                pass
 
             # Check recovered memory
             mem = psutil.virtual_memory()
