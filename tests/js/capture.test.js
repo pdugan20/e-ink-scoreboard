@@ -30,4 +30,20 @@ it('does not present a missing preview article as a story', async () => {
   fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
   await loadScreensaverData();
   expect(document.querySelector('.screensaver-container')).toBeNull();
+  expect(document.querySelector('.score-error')).toBeTruthy();
+});
+
+it('rejects missing live scores but accepts a real zero', async () => {
+  const game = {
+    home_team: 'Seattle Mariners',
+    away_team: 'Boston Red Sox',
+    status: 'Top 2nd',
+    away_score: 0,
+  };
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ games: [game] }) });
+  await fetchLiveData();
+  expect(document.querySelector('.score-error')).toBeTruthy();
+  game.home_score = 0;
+  await fetchLiveData();
+  expect(document.querySelector('.game-pill .score').textContent).toBe('0');
 });

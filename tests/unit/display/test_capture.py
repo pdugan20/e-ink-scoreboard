@@ -84,7 +84,9 @@ def test_failed_display_cleans_up_its_input(config, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("failure", ["http", "score-error", "timeout", None])
+@pytest.mark.parametrize(
+    "failure", ["http", "score-error", "timeout", "image-timeout", None]
+)
 def test_capture_requires_rendered_content(config, failure):
     with (
         patch("playwright.sync_api.sync_playwright") as playwright,
@@ -99,10 +101,13 @@ def test_capture_requires_rendered_content(config, failure):
         page = browser.new_page.return_value
         page.goto.return_value.ok = failure != "http"
         page.query_selector.side_effect = lambda selector: (
-            failure == "score-error" and ".score-error" in selector
+            (failure == "score-error" and ".score-error" in selector)
+            or (failure == "image-timeout" and selector == ".screensaver-container")
         )
         if failure == "timeout":
             page.wait_for_selector.side_effect = TimeoutError
+        if failure == "image-timeout":
+            page.wait_for_selector.side_effect = [None, TimeoutError]
         result = take_screenshot(json.dumps(config))
         if failure:
             assert result != 0

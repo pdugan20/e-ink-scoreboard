@@ -8,6 +8,9 @@ import logging
 import os
 import platform
 import sys
+import tempfile
+import threading
+from pathlib import Path
 
 import psutil
 from PIL import Image
@@ -31,6 +34,7 @@ class ScreenshotController:
 
     def __init__(self, config, test_mode=False):
         self.config = config
+        self._capture = threading.local()
         self.test_mode = test_mode  # Skip resource checks in test mode
         self.is_mac = platform.system() == "Darwin"
         self.is_pi = platform.system() == "Linux" and self._is_raspberry_pi()
@@ -137,38 +141,47 @@ class ScreenshotController:
         try:
             from .subprocess_guardian import run_safe_subprocess
 
-            # Prepare config for subprocess
-            config_data = {
-                "web_server_url": self.config["web_server_url"],
-                "screenshot_path": self.config["screenshot_path"],
-                "display_width": self.config["display_width"],
-                "display_height": self.config["display_height"],
-                "screenshot_scale": self.config.get("screenshot_scale", 1),
-                "browser_js_heap_mb": BROWSER_JS_HEAP_MB,
-            }
-            config_json = json.dumps(config_data)
+            # The status path is shared by the service and manual previews.
+            # Only publish a fully decoded frame, on the same filesystem.
+            self._capture.image = None
+            status = Path(self.config["screenshot_path"])
+            with tempfile.TemporaryDirectory(dir=status.parent) as work:
+                frame = Path(work) / "frame.png"
+                # Prepare config for subprocess
+                config_data = {
+                    "web_server_url": self.config["web_server_url"],
+                    "screenshot_path": str(frame),
+                    "display_width": self.config["display_width"],
+                    "display_height": self.config["display_height"],
+                    "screenshot_scale": self.config.get("screenshot_scale", 1),
+                    "browser_js_heap_mb": BROWSER_JS_HEAP_MB,
+                }
+                config_json = json.dumps(config_data)
 
-            # Path to worker script
-            worker_path = os.path.join(
-                os.path.dirname(__file__), "screenshot_worker.py"
-            )
+                # Path to worker script
+                worker_path = os.path.join(
+                    os.path.dirname(__file__), "screenshot_worker.py"
+                )
 
-            # Run subprocess with guardian protection
-            logger.info("Taking screenshot via guarded subprocess...")
-            # Skip resource checks in test mode (--once or --force)
-            success, stdout, stderr = run_safe_subprocess(
-                [sys.executable, worker_path, config_json],
-                timeout=150,  # Increased for slow Pi Zero
-                check_resources=not self.test_mode,  # Skip checks in test mode
-                critical_operation=True,  # Screenshots are critical
-            )
+                # Run subprocess with guardian protection
+                logger.info("Taking screenshot via guarded subprocess...")
+                # Skip resource checks in test mode (--once or --force)
+                success, _, stderr = run_safe_subprocess(
+                    [sys.executable, worker_path, config_json],
+                    timeout=150,  # Increased for slow Pi Zero
+                    check_resources=not self.test_mode,  # Skip checks in test mode
+                    critical_operation=True,  # Screenshots are critical
+                )
 
-            if success:
-                logger.info("Subprocess screenshot succeeded")
+                if not success:
+                    logger.error("Subprocess failed: %s", stderr)
+                    return False
+                with frame.open("rb") as source:
+                    image = Image.open(source)
+                    image.load()
+                frame.replace(status)
+                self._capture.image = image
                 return True
-            else:
-                logger.error(f"Subprocess failed: {stderr}")
-                return False
 
         except Exception as e:
             logger.error(f"Subprocess screenshot error: {e}")
@@ -177,7 +190,10 @@ class ScreenshotController:
     def process_image(self):
         """Process screenshot for eink display"""
         try:
-            img = Image.open(self.config["screenshot_path"])
+            img = self._capture.image
+            self._capture.image = None
+            if img is None:
+                return None
 
             # Resize if needed
             target_size = (self.config["display_width"], self.config["display_height"])
@@ -249,32 +265,27 @@ class ScreenshotController:
         try:
             from .subprocess_guardian import run_safe_subprocess
 
-            # Save processed image to a temp path for the worker to read
-            display_img_path = self.config["screenshot_path"] + ".display.png"
-            img.save(display_img_path)
+            with tempfile.NamedTemporaryFile(suffix=".png") as frame:
+                img.save(frame, format="PNG")
+                frame.flush()
+                config_data = {
+                    "screenshot_path": frame.name,
+                    "apply_dithering": self.config.get("apply_dithering", False),
+                    "dither_saturation": self.config.get("dither_saturation", 0.8),
+                }
+                config_json = json.dumps(config_data)
 
-            config_data = {
-                "screenshot_path": display_img_path,
-                "apply_dithering": self.config.get("apply_dithering", False),
-                "dither_saturation": self.config.get("dither_saturation", 0.8),
-            }
-            config_json = json.dumps(config_data)
+                worker_path = os.path.join(
+                    os.path.dirname(__file__), "display_worker.py"
+                )
 
-            worker_path = os.path.join(os.path.dirname(__file__), "display_worker.py")
-
-            logger.info("Updating display via guarded subprocess...")
-            success, stdout, stderr = run_safe_subprocess(
-                [sys.executable, worker_path, config_json],
-                timeout=90,
-                check_resources=False,  # Already checked during screenshot
-                critical_operation=True,
-            )
-
-            # Clean up temp file
-            try:
-                os.remove(display_img_path)
-            except OSError:
-                pass
+                logger.info("Updating display via guarded subprocess...")
+                success, _, stderr = run_safe_subprocess(
+                    [sys.executable, worker_path, config_json],
+                    timeout=90,
+                    check_resources=False,  # Already checked during screenshot
+                    critical_operation=True,
+                )
 
             if success:
                 logger.info("Display update subprocess succeeded")
