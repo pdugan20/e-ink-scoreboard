@@ -289,7 +289,8 @@ else
     done
 
     # Check cron job
-    if crontab -l 2>/dev/null | grep -q "E-Ink Scoreboard.*Daily reboot"; then
+    source "$SCRIPT_DIR/reboot-cron.sh"
+    if has_scoreboard_reboot; then
         check_pass "Daily reboot cron job configured"
     else
         check_warn "Daily reboot cron job not found"

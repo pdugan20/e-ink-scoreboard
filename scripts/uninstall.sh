@@ -23,6 +23,7 @@ if [ "${1:-}" = "--help" ]; then
     echo ""
     echo "Removes:"
     echo "  - Systemd services (sports-server, sports-display, sports-watchdog)"
+    echo "  - Update check timer, service and Avahi advertisement"
     echo "  - Daily reboot cron job"
     echo "  - Log directories"
     echo "  - Optionally: Pimoroni virtual environment"
@@ -39,6 +40,7 @@ if [ "${1:-}" = "--all" ]; then
     REMOVE_ALL=true
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REMOVED=0
 
 echo ""
@@ -50,8 +52,8 @@ echo ""
 
 echo "[1/4] Stopping and removing services..."
 
-for svc in sports-server sports-display sports-watchdog; do
-    svc_name="${svc}.service"
+for svc_name in scoreboard-update-check.timer scoreboard-update-check.service \
+    sports-server.service sports-display.service sports-watchdog.service; do
     if systemctl is-active "$svc_name" &>/dev/null; then
         echo "[INFO] Stopping $svc_name..."
         sudo systemctl stop "$svc_name"
@@ -71,13 +73,25 @@ done
 
 sudo systemctl daemon-reload
 
+advertisement=/etc/avahi/services/scoreboard.service
+if [ -f "$advertisement" ]; then
+    if cmp -s "$SCRIPT_DIR/../services/scoreboard-avahi.service" "$advertisement"; then
+        sudo rm "$advertisement"
+        echo "[SUCCESS] Removed scoreboard Avahi advertisement"
+        REMOVED=$((REMOVED + 1))
+    else
+        echo "[INFO] Keeping modified Avahi advertisement at $advertisement"
+    fi
+fi
+
 # ── Remove cron job ──────────────────────────────────────────────────
 
 echo ""
 echo "[2/4] Removing cron jobs..."
 
-if crontab -l 2>/dev/null | grep -q "E-Ink Scoreboard"; then
-    crontab -l 2>/dev/null | grep -v "E-Ink Scoreboard" | grep -v "shutdown -r now" | crontab - 2>/dev/null || true
+source "$SCRIPT_DIR/reboot-cron.sh"
+if has_scoreboard_reboot; then
+    remove_scoreboard_reboot
     echo "[SUCCESS] Removed daily reboot cron job"
     REMOVED=$((REMOVED + 1))
 else
@@ -111,11 +125,6 @@ if [ "$REMOVE_ALL" = true ]; then
     if [ -d "$VENV_PATH" ]; then
         rm -rf "$VENV_PATH"
         echo "[SUCCESS] Removed Pimoroni virtual environment"
-        REMOVED=$((REMOVED + 1))
-    fi
-    if [ -d "$HOME/inky" ]; then
-        rm -rf "$HOME/inky"
-        echo "[SUCCESS] Removed Inky library clone"
         REMOVED=$((REMOVED + 1))
     fi
 else
