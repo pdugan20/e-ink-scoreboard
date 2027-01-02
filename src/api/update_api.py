@@ -161,7 +161,7 @@ def apply_update():
         )
         if result.returncode == 15:
             return jsonify(
-                error="Run scripts/upgrade.sh on the Pi to install browser dependencies"
+                error="Run scripts/upgrade.sh on the Pi to install system packages"
             ), 409
         if result.returncode == 14:
             return jsonify(error="Local code changes prevent an automatic update"), 409

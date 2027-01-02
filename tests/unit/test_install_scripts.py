@@ -155,6 +155,34 @@ def test_installer_cleans_private_checkout_from_another_directory(pi, tmp_path):
     assert "Inky library installed" in result.stdout, result.stderr
     assert result.returncode == 0, result.stderr
     assert not list((cwd / "temp").iterdir())
+    packages = next(
+        line.split()
+        for line in (tmp_path / "actions").read_text().splitlines()
+        if "python3-pip" in line
+    )
+    assert {"build-essential", "python3-dev", "libopenblas-dev", "tzdata"} <= set(
+        packages
+    )
+    assert "libatlas-base-dev" not in packages
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_verify_requires_usable_zoneinfo(pi, tmp_path, available):
+    no_zones = "" if available else "export PYTHONTZPATH=''"
+    executable(
+        tmp_path / ".virtualenvs/pimoroni/bin/python",
+        f"""
+if [[ "$*" == *"zoneinfo"* ]]; then
+    {no_zones}
+    exec "{sys.executable}" -S "$@"
+fi
+""",
+    )
+    result = pi("verify-real.sh", "--quick")
+    expected = "PASS" if available else "FAIL"
+    assert f"[{expected}] Time zone data" in result.stdout
+    if not available:
+        assert result.returncode != 0
 
 
 @pytest.mark.parametrize("script", ["install.sh", "upgrade.sh"])
@@ -531,12 +559,16 @@ fi
 
 
 @pytest.mark.parametrize("web", [True, False])
-def test_missing_node_runtime_library_requires_local_upgrade(pi, tmp_path, web):
-    executable(tmp_path / "bin/dpkg-query", "exit 1")
+@pytest.mark.parametrize("missing", ["libatomic1", "tzdata"])
+def test_missing_runtime_package_requires_local_upgrade(pi, tmp_path, web, missing):
+    executable(
+        tmp_path / "bin/dpkg-query",
+        f'if [[ "$3" == "{missing}" ]]; then exit 1; fi; echo installed',
+    )
     result = pi("upgrade.sh", *(("--web", "") if web else ()))
     if web:
-        assert result.returncode != 0 and "libatomic1" in result.stderr
+        assert result.returncode == 15 and missing in result.stderr
         assert not (tmp_path / "actions").exists()
     else:
         assert result.returncode == 0, result.stderr
-        assert "apt-get install -y libatomic1" in (tmp_path / "actions").read_text()
+        assert f"apt-get install -y {missing}" in (tmp_path / "actions").read_text()
