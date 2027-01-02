@@ -75,8 +75,11 @@ class RefreshController:
 
         # Check for active games unless forced
         if not force_update:
-            has_active_games = self.game_checker.check_active_games()
-            if not has_active_games:
+            state = self.game_checker.get_game_state()
+            if state.get("unavailable"):
+                logger.warning("Scores unavailable, leaving the display unchanged")
+                return False
+            if not state["has_active_games"]:
                 logger.info("No active games - skipping update")
                 return True  # Return success but skip display update
 

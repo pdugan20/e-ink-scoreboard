@@ -10,6 +10,23 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
 
+SRC = Path(__file__).resolve().parents[1]
+JS_PATH = SRC / "static/js/config.js"
+
+
+def runtime_path(override=None):
+    return (
+        Path(override or os.environ.get("EINK_CONFIG_PATH") or SRC / "eink_config.json")
+        .expanduser()
+        .resolve()
+    )
+
+
+def read_runtime_config(path=None):
+    backend = runtime_path(path)
+    with settings_transaction(backend, JS_PATH):
+        return json.loads(backend.read_text())
+
 
 def _sync_directory(directory):
     fd = os.open(directory, os.O_RDONLY)

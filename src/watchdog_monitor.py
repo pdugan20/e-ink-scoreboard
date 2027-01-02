@@ -29,6 +29,8 @@ from datetime import datetime, timedelta
 
 import psutil
 
+from config.settings_store import read_runtime_config, runtime_path
+
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
 )
@@ -42,7 +44,7 @@ LOG_PATH = os.environ.get(
 )
 CHECK_INTERVAL = int(os.environ.get("EINK_CHECK_INTERVAL", "30"))
 SERVICE_NAME = os.environ.get("EINK_SERVICE_NAME", "sports-display.service")
-CONFIG_PATH = os.environ.get("EINK_CONFIG_PATH", "src/eink_config.json")
+CONFIG_PATH = str(runtime_path())
 
 # Thresholds
 MAX_MEMORY_MB = 100  # Restart if process uses more than this
@@ -101,23 +103,24 @@ class WatchdogMonitor:
     def _reload_config(self):
         """Pick up settings saves without losing the last good config on a read error."""
         try:
-            with open(CONFIG_PATH) as f:
-                config = json.load(f)
-            interval = int(config.get("refresh_interval", 360))
-            screenshot = os.environ.get(
-                "EINK_SCREENSHOT_PATH", config.get("screenshot_path", SCREENSHOT_PATH)
-            )
-            log = os.environ.get(
-                "EINK_LOG_PATH", config.get("logging", {}).get("log_file", LOG_PATH)
-            )
-            self.screenshot_path, self.log_path = (
-                os.path.expanduser(screenshot),
-                os.path.expanduser(log),
-            )
-            self.refresh_interval = interval
-            self.thresholds = compute_thresholds(interval)
+            self._apply_config(read_runtime_config(CONFIG_PATH))
         except (OSError, ValueError, TypeError, AttributeError) as e:
             logger.warning(f"Keeping previous watchdog settings: {e}")
+
+    def _apply_config(self, config):
+        interval = int(config.get("refresh_interval", 360))
+        screenshot = os.environ.get(
+            "EINK_SCREENSHOT_PATH", config.get("screenshot_path", SCREENSHOT_PATH)
+        )
+        log = os.environ.get(
+            "EINK_LOG_PATH", config.get("logging", {}).get("log_file", LOG_PATH)
+        )
+        self.screenshot_path, self.log_path = (
+            os.path.expanduser(screenshot),
+            os.path.expanduser(log),
+        )
+        self.refresh_interval = interval
+        self.thresholds = compute_thresholds(interval)
 
     def _in_grace_period(self) -> bool:
         """Check if we're still in the startup grace period."""
@@ -148,6 +151,8 @@ class WatchdogMonitor:
                 heartbeat = json.load(f)
             # Older displays wrote only a timestamp.
             if isinstance(heartbeat, dict):
+                if "runtime" in heartbeat:
+                    self._apply_config(heartbeat["runtime"])
                 self.idle = heartbeat.get("idle_until", 0) > time.time()
                 self.waiting_for_scores = self.idle and heartbeat.get(
                     "waiting_for_scores", False

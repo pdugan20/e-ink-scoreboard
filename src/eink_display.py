@@ -25,10 +25,11 @@ except ImportError:
 
 # Import our modular display components
 from config.display_mode import display_mode
+from config.settings_store import read_runtime_config
 from display.game_checker import GameChecker
 from display.refresh_controller import RefreshController
 from display.screenshot_controller import ScreenshotController
-from utils.logging_config import setup_logging
+from utils.logging_config import display_log_path, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,18 @@ class EinkDisplayController:
         """Complete refresh cycle: screenshot -> process -> display"""
         return self.refresh_controller.refresh_display(force_update)
 
+    def heartbeat(self):
+        """Tell the monitor which paths and interval this process actually uses."""
+        return {
+            "idle_until": self.refresh_controller.idle_until,
+            "waiting_for_scores": self.refresh_controller.waiting_for_scores,
+            "runtime": {
+                "refresh_interval": self.config["refresh_interval"],
+                "screenshot_path": os.path.abspath(self.config["screenshot_path"]),
+                "logging": {"log_file": display_log_path(self.config)},
+            },
+        }
+
     def run_continuous(self):
         """Run continuous refresh loop with smart game detection and screensaver refresh"""
         # Notify systemd we're ready
@@ -125,13 +138,7 @@ class EinkDisplayController:
                     )
                     try:
                         with temp:
-                            json.dump(
-                                {
-                                    "idle_until": self.refresh_controller.idle_until,
-                                    "waiting_for_scores": self.refresh_controller.waiting_for_scores,
-                                },
-                                temp,
-                            )
+                            json.dump(self.heartbeat(), temp)
                         os.replace(temp.name, heartbeat_path)
                     finally:
                         Path(temp.name).unlink(missing_ok=True)
@@ -156,18 +163,14 @@ class EinkDisplayController:
             self.game_checker.cleanup()
 
 
-def load_config(config_file="eink_config.json"):
-    """Load configuration from file if it exists"""
-    if os.path.exists(config_file):
-        try:
-            with open(config_file) as f:
-                user_config = json.load(f)
-                config = CONFIG.copy()
-                config.update(user_config)
-                return config
-        except Exception as e:
-            logger.warning(f"Config load failed - {e}")
-    return CONFIG
+def load_config(config_file=None):
+    """Prefer an explicit path, then EINK_CONFIG_PATH, then the project file."""
+    try:
+        return CONFIG | read_runtime_config(config_file)
+    except FileNotFoundError:
+        if config_file or os.environ.get("EINK_CONFIG_PATH"):
+            raise
+        return CONFIG.copy()
 
 
 def main():
@@ -182,7 +185,7 @@ def main():
         "--force", action="store_true", help="Force update (bypass active game check)"
     )
     parser.add_argument(
-        "--config", default="eink_config.json", help="Configuration file path"
+        "--config", help="Override EINK_CONFIG_PATH or the project src/eink_config.json"
     )
     parser.add_argument("--interval", type=int, help="Refresh interval in seconds")
     parser.add_argument("--url", help="Web server URL")
@@ -193,7 +196,10 @@ def main():
     args = parser.parse_args()
 
     # Load configuration
-    config = load_config(args.config)
+    try:
+        config = load_config(args.config)
+    except (OSError, ValueError, TypeError) as error:
+        parser.error(f"Cannot load display configuration: {error}")
 
     # Setup comprehensive logging first
     setup_logging(config)
@@ -212,17 +218,18 @@ def main():
     controller = EinkDisplayController(config, test_mode=test_mode)
 
     if args.once:
-        # Single update - respect active game logic unless --force is specified
-        if not controller.wait_for_server():
-            sys.exit(1)
-
-        mode = display_mode(urlsplit(config["web_server_url"]).query)
-        force_update = args.force or mode != "live"
-        success = controller.refresh_display(force_update=force_update)
-        sys.exit(0 if success else 1)
-    else:
-        # Continuous mode
-        controller.run_continuous()
+        try:
+            if not controller.wait_for_server():
+                sys.exit(1)
+            mode = display_mode(urlsplit(config["web_server_url"]).query)
+            success = controller.refresh_display(
+                force_update=args.force or mode != "live"
+            )
+            sys.exit(0 if success else 1)
+        finally:
+            controller.cleanup()
+    elif controller.run_continuous() is False:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
