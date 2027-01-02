@@ -36,10 +36,10 @@ echo ""
 
 # Use the same dependencies as the running scoreboard.
 python=python3
-if [ -x "$HOME/.virtualenvs/pimoroni/bin/python" ]; then
-    python="$HOME/.virtualenvs/pimoroni/bin/python"
-elif [ -x venv/bin/python ]; then
+if [ -x venv/bin/python ]; then
     python=venv/bin/python
+elif [ -x "$HOME/.virtualenvs/pimoroni/bin/python" ]; then
+    python="$HOME/.virtualenvs/pimoroni/bin/python"
 fi
 
 echo " Choose your favorite MLB teams (will appear first when playing):"
@@ -97,7 +97,7 @@ echo ""
 echo "When no games are scheduled, the display can show news articles"
 echo "from your favorite team instead of a blank 'no games' message."
 echo ""
-echo " 1) Yes - Show team news when no games (recommended)"
+echo " 1) Yes - Enable team news and keep any postgame setting"
 echo " 2) No - Show standard 'no games scheduled' message"
 echo ""
 
@@ -124,7 +124,7 @@ try:
         "timezone": zones[zone or "1"],
         "refresh_interval": {"1": 360, "2": 900, "3": 1800}[interval or "1"],
         "theme": {"1": "default", "2": "team_colors", "3": "mlb_scoreboard"}[theme or "1"],
-        "screensaver_mode": {"1": "no_games", "2": "off"}[screensaver or "1"],
+        "show_screensaver": {"1": True, "2": False}[screensaver or "1"],
     }
 except KeyError as error:
     sys.exit(f"Invalid choice {error}. Settings were left unchanged.")

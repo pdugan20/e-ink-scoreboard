@@ -56,3 +56,39 @@ def test_aborted_or_invalid_setup_preserves_both_files(project, choices):
     before = [file.read_bytes() for file in files]
     assert configure(project, choices).returncode != 0
     assert before == [file.read_bytes() for file in files]
+
+
+def test_yes_keeps_an_existing_postgame_mode(project):
+    backend = project / "src/eink_config.json"
+    backend.write_text(
+        json.dumps(
+            {**json.loads(backend.read_text()), "screensaver_mode": "after_last_game"}
+        )
+    )
+    frontend = project / "src/static/js/config.js"
+    frontend.write_text(
+        frontend.read_text().replace(
+            "screensaverMode = SCREENSAVER_MODES.NO_GAMES",
+            "screensaverMode = SCREENSAVER_MODES.AFTER_LAST_GAME",
+        )
+    )
+    result = configure(project, "1\n1\n1\n1\n1\n3\n")
+    assert result.returncode == 0
+    assert (
+        _parse_js_config(frontend.read_text())["screensaver_mode"] == "after_last_game"
+    )
+    assert json.loads(backend.read_text())["screensaver_mode"] == "after_last_game"
+
+
+def test_project_environment_takes_priority_over_old_pi_install(project):
+    import sys
+
+    venv = project / "venv/bin"
+    venv.mkdir(parents=True)
+    (venv / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    (venv / "python").chmod(0o755)
+    old = project / ".virtualenvs/pimoroni/bin"
+    old.mkdir(parents=True)
+    (old / "python").symlink_to("/usr/bin/false")
+    result = configure(project, "1\n1\n1\n1\n1\n3\n")
+    assert result.returncode == 0
