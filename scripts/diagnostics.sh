@@ -184,7 +184,11 @@ echo "--- Configuration ---"
 echo ""
 
 CONFIG_FILE="$PROJECT_DIR/src/eink_config.json"
-if [ -f "$CONFIG_FILE" ]; then
+if [ -n "${EINK_CONFIG_PATH:-}" ]; then
+    echo "Using the external file selected by EINK_CONFIG_PATH"
+    PYTHONPATH="$PROJECT_DIR/src" "$VENV_PATH/bin/python" -m config.settings_file verify ||
+        echo "External settings verification failed"
+elif [ -f "$CONFIG_FILE" ]; then
     echo "eink_config.json:"
     cat "$CONFIG_FILE" 2>/dev/null | head -20
 else

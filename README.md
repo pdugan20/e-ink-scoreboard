@@ -46,6 +46,9 @@ to configure teams, timezone, theme, refresh interval, WiFi, and more.
 
 All settings changes take effect on the next display refresh. No SSH required.
 
+To keep preferences outside the checkout, see
+[Single-file settings and rollback](docs/SETTINGS.md).
+
 ## Documentation
 
 | Guide                                            | Description                                       |
