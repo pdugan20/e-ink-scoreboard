@@ -38,3 +38,8 @@ def setup_static_routes(app):
         src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         config_path = os.path.join(src_dir, "config")
         return send_from_directory(config_path, filename)
+
+    @app.route("/config/game-status-config.json")
+    def game_status_config():
+        """Resolve the renderer's relative JSON import from /static/js/constants."""
+        return config_files("game-status-config.json")

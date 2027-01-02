@@ -96,33 +96,35 @@ export function renderScreensaver(articleData) {
   console.log('Rendered screensaver with article:', articleData.title);
 }
 
-export async function tryShowScreensaver(league = 'mlb') {
+export async function tryShowScreensaver(
+  league = 'mlb',
+  isCurrent = () => true
+) {
+  // Leave time for the capture worker to see the fallback screen.
+  const controller = new window.AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 12000);
   try {
-    // Try to fetch screensaver data from dev server
-    const response = await fetch(`/api/screensaver/${league}`);
+    const response = await fetch(`/api/screensaver/${league}`, {
+      signal: controller.signal,
+    });
     if (response.ok) {
       const data = await response.json();
 
       // Only show screensaver if we actually got article data (not empty response)
-      if (data && data.title && data.image_url) {
+      if (isCurrent() && data && data.title && data.image_url) {
         // Update header title based on the team
         const headerTitle = data.team ? `${data.team} News` : 'Team News';
         updateHeaderTitle(headerTitle);
         renderScreensaver(data);
-        console.log(
-          'Showed screensaver instead of no-games message:',
-          data.title
-        );
-        return;
+        return true;
       }
     }
-
-    // If screensaver fails or returns empty, fall back to no-games message
-    showNoGamesMessage();
   } catch (error) {
-    console.log('Screensaver not available, showing no-games message:', error);
-    showNoGamesMessage();
+    console.log('Screensaver not available:', error);
+  } finally {
+    window.clearTimeout(timeout);
   }
+  return false;
 }
 
 export function showNoGamesMessage() {

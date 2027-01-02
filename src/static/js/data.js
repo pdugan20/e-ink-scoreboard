@@ -107,13 +107,8 @@ export async function fetchLiveData() {
       const games = responseData.games || responseData;
       const allGamesFinal = responseData.all_games_final || false;
 
-      // Apply favorite team prioritization using the configured favorites
-      const { sortGamesByFavorite } = await import('./renderer.js');
-      const prioritizedData = sortGamesByFavorite(games, league);
-
       updateHeaderTitle(league);
-      renderGames(prioritizedData, league.toLowerCase(), allGamesFinal);
-      console.log('Loaded live data:', prioritizedData);
+      await renderGames(games, league.toLowerCase(), allGamesFinal);
     } else {
       // Show error message
       console.error('API returned error:', response.status);
