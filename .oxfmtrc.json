@@ -18,6 +18,7 @@
     ".ruff_cache/",
     ".pytest_cache/",
     "package-lock.json",
+    "src/static/vendor/htmx-2.0.4.min.js",
     "poetry.lock",
     ".git/",
     ".vscode/",
